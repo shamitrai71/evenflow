@@ -387,9 +387,15 @@ function initNav(activePage) {
         session.watchlist || "RELIANCE.NS,TCS.NS,HDFCBANK.NS,INFY.NS";
     }
 
-    /* ── Dashboard ── */
-    var BASE_URL    = (_store.get("evenflow_api_url")) || "http://localhost:8000";
-    var lastSignals = {}, chart = null, candleSeries = null, refreshTimer = null;
+    /* ════════════════════════════════════════════════════════
+       EVENFLOW — Client-side Signal Engine v2
+       Fetches real NSE/BSE data directly from Yahoo Finance
+       via allorigins CORS proxy. No Python backend required.
+    ════════════════════════════════════════════════════════ */
+
+    var lastSignals  = {}, chart = null, candleSeries = null, refreshTimer = null;
+    var _candleCache = {};   // symbol -> {ts, candles}
+    var CACHE_TTL    = 3 * 60 * 1000;  // 3 minutes
 
     var splashEl   = document.getElementById("splash-screen");
     var loadingEl  = document.getElementById("loading-overlay");
@@ -401,22 +407,18 @@ function initNav(activePage) {
     var chartEl    = document.getElementById("chart-container");
 
     function showLoading(v) { loadingEl.style.display = v ? "flex" : "none"; }
-
     function scoreBar(score) {
       var c = score>=70?"var(--green)":score<=30?"var(--red)":"var(--gold)";
       return "<div class='score-bar-wrap'><div class='score-bar-fill' style='width:"+score+"%;background:"+c+"'></div><span class='score-label'>"+score+"</span></div>";
     }
-
     function sigClass(s) { return s==="BUY"?"signal-buy":s==="SELL"?"signal-sell":"signal-hold"; }
-
     function addAlert(msg, type) {
       var d = document.createElement("div");
-      d.className = "alert-item alert-" + (type||"info");
-      d.innerHTML = "<span style='color:var(--txt-muted);margin-right:8px'>" + new Date().toLocaleTimeString("en-IN") + "</span>" + msg;
+      d.className = "alert-item alert-"+(type||"info");
+      d.innerHTML = "<span style='color:var(--txt-muted);margin-right:8px'>"+new Date().toLocaleTimeString("en-IN")+"</span>"+msg;
       alertsEl.insertBefore(d, alertsEl.firstChild);
       while (alertsEl.children.length > 20) alertsEl.removeChild(alertsEl.lastChild);
     }
-
     function updateStats(signals) {
       document.getElementById("stat-total").textContent = signals.length;
       document.getElementById("stat-buy").textContent   = signals.filter(function(s){return s.signal==="BUY";}).length;
@@ -424,32 +426,166 @@ function initNav(activePage) {
       document.getElementById("stat-hold").textContent  = signals.filter(function(s){return s.signal==="HOLD";}).length;
     }
 
+    /* ── Pure-JS technical indicators ────────────────────────────── */
+    function calcEMA(arr, period) {
+      if (arr.length < period) return arr[arr.length-1];
+      var k = 2/(period+1), ema = arr.slice(0,period).reduce(function(a,b){return a+b;},0)/period;
+      for (var i=period;i<arr.length;i++) ema = arr[i]*k + ema*(1-k);
+      return ema;
+    }
+    function calcRSI(arr, period) {
+      if (arr.length < period+1) return 50;
+      var gains=0, losses=0;
+      for (var i=1;i<=period;i++) { var d=arr[i]-arr[i-1]; if(d>0) gains+=d; else losses-=d; }
+      var ag=gains/period, al=losses/period;
+      for (var j=period+1;j<arr.length;j++) {
+        var dd=arr[j]-arr[j-1];
+        ag=(ag*(period-1)+(dd>0?dd:0))/period;
+        al=(al*(period-1)+(dd<0?-dd:0))/period;
+      }
+      if (al===0) return 100;
+      return Math.round(100-(100/(1+ag/al)));
+    }
+    function calcROC(arr, period) {
+      if (arr.length<=period) return 0;
+      var prev=arr[arr.length-1-period];
+      return prev ? parseFloat(((arr[arr.length-1]-prev)/prev*100).toFixed(2)) : 0;
+    }
+
+    /* ── Build signal from OHLCV arrays ──────────────────────────── */
+    function computeSignal(symbol, meta, closes, volumes) {
+      var n = closes.length;
+      if (n < 20) return null;
+      var price     = parseFloat((meta.price || closes[n-1]).toFixed(2));
+      var prevClose = parseFloat((meta.prevClose || closes[n-2] || price).toFixed(2));
+      var changePct = parseFloat(((price-prevClose)/prevClose*100).toFixed(2));
+
+      var ema20 = calcEMA(closes, 20);
+      var ema50 = calcEMA(closes, Math.min(50,n-1));
+      var trend = ema20 > ema50 ? "UP" : "DOWN";
+      var tScore = trend==="UP" ? 30 : 0;
+
+      var momentum = calcROC(closes, 10);
+      var mScore   = momentum > 0 ? 20 : 0;
+
+      var rsi      = calcRSI(closes, 14);
+      var rsiLabel = rsi>=70?"OVERBOUGHT":rsi<=30?"OVERSOLD":"HEALTHY";
+      var rScore   = (rsi>40&&rsi<70)?20:5;
+
+      var recentV  = volumes.slice(-20).filter(function(v){return v>0;});
+      var avgV     = recentV.length ? recentV.reduce(function(a,b){return a+b;},0)/recentV.length : 1;
+      var volRatio = parseFloat((volumes[n-1]/avgV).toFixed(2));
+      var volLabel = volRatio>=2?"SURGE":volRatio>=1.5?"HIGH":"NORMAL";
+      var vScore   = volRatio>=2?15:volRatio>=1.5?10:0;
+
+      var high52   = Math.max.apply(null, closes.slice(-Math.min(252,n)));
+      var pctHigh  = parseFloat(((price/high52-1)*100).toFixed(2));
+      var breakout = pctHigh>=-2?"YES":"NO";
+      var bScore   = breakout==="YES"?15:0;
+
+      var score = tScore+mScore+rScore+vScore+bScore;
+      var sig   = score>=70?"BUY":score<=30?"SELL":"HOLD";
+      var cls   = sig==="BUY"?"buy":sig==="SELL"?"sell":"hold";
+
+      return {
+        symbol:symbol, price:price, prev_close:prevClose,
+        change_pct:changePct, trend:trend, momentum:momentum,
+        rsi:rsi, rsi_label:rsiLabel, volume_ratio:volRatio,
+        volume_label:volLabel, breakout:breakout,
+        pct_from_52w_high:pctHigh, score:score, signal:sig, signal_class:cls
+      };
+    }
+
+    /* ── Yahoo Finance via allorigins CORS proxy ─────────────────── */
+    function yUrl(symbol) {
+      var ep = "https://query1.finance.yahoo.com/v8/finance/chart/"
+        + encodeURIComponent(symbol)
+        + "?interval=1d&range=6mo";
+      return "https://api.allorigins.win/raw?url=" + encodeURIComponent(ep);
+    }
+
+    async function fetchSymbol(symbol) {
+      var now = Date.now();
+      /* Return cached candles if fresh */
+      if (_candleCache[symbol] && (now-_candleCache[symbol].ts)<CACHE_TTL) {
+        return _candleCache[symbol];
+      }
+      var res  = await fetch(yUrl(symbol));
+      if (!res.ok) throw new Error("HTTP "+res.status);
+      var json = await res.json();
+      var r    = json.chart && json.chart.result && json.chart.result[0];
+      if (!r) throw new Error("No data for "+symbol);
+
+      var ts   = r.timestamp || [];
+      var q    = r.indicators.quote[0];
+      var meta = r.meta || {};
+
+      var closes  = (q.close  ||[]).map(function(v){return v||0;});
+      var opens   = (q.open   ||[]).map(function(v){return v||0;});
+      var highs   = (q.high   ||[]).map(function(v){return v||0;});
+      var lows    = (q.low    ||[]).map(function(v){return v||0;});
+      var volumes = (q.volume ||[]).map(function(v){return v||0;});
+
+      /* Candles for chart */
+      var candles = [];
+      for (var i=0;i<ts.length;i++) {
+        if (!closes[i]) continue;
+        var d = new Date(ts[i]*1000);
+        candles.push({
+          time:   d.toISOString().split("T")[0],
+          open:   parseFloat((opens[i]||closes[i]).toFixed(2)),
+          high:   parseFloat((highs[i]||closes[i]).toFixed(2)),
+          low:    parseFloat((lows[i]||closes[i]).toFixed(2)),
+          close:  parseFloat(closes[i].toFixed(2)),
+          volume: volumes[i]
+        });
+      }
+
+      /* Live price from meta (most current) */
+      var livePrice  = meta.regularMarketPrice || closes[closes.length-1];
+      var prevClose  = meta.chartPreviousClose || closes[closes.length-2] || livePrice;
+
+      var cleanClose = closes.filter(function(v){return v>0;});
+      /* Patch last close with live price */
+      if (livePrice && cleanClose.length) cleanClose[cleanClose.length-1] = livePrice;
+
+      var sig = computeSignal(symbol,
+        {price:livePrice, prevClose:prevClose},
+        cleanClose, volumes.filter(function(v,i){return closes[i]>0;})
+      );
+
+      var result = {signal:sig, candles:candles, ts:now};
+      if (sig) _candleCache[symbol] = result;
+      return result;
+    }
+
+    /* ── Render signals table ───────────────────────────────────── */
     function renderTable(signals) {
       sigBody.innerHTML = "";
       if (!signals.length) {
-        sigBody.innerHTML = "<tr><td colspan='9' style='text-align:center;padding:48px;color:var(--txt-dim)'>No signals returned. Check your watchlist symbols.</td></tr>";
+        sigBody.innerHTML = "<tr><td colspan='9' style='text-align:center;padding:48px;color:var(--txt-dim)'>No signal data returned. Check your watchlist symbols.</td></tr>";
         return;
       }
       signals.forEach(function(s) {
-        var pct = (s.change_pct>=0?"+":"")+s.change_pct+"%";
+        var pct  = (s.change_pct>=0?"+":"")+s.change_pct+"%";
         var pctC = s.change_pct>0?"color:var(--green)":s.change_pct<0?"color:var(--red)":"";
-        var row = document.createElement("tr");
-        row.className = "row-"+(s.signal_class||"hold");
+        var row  = document.createElement("tr");
+        row.className    = "row-"+(s.signal_class||"hold");
         row.dataset.symbol = s.symbol;
         row.innerHTML =
           "<td class='sym-cell'>"+s.symbol+"</td>"+
-          "<td><span style='font-weight:600;color:var(--txt-bright)'>₹"+s.price.toLocaleString("en-IN")+"</span><small style='"+pctC+"'>"+pct+"</small></td>"+
-          "<td class='"+(s.trend==="UP"?"up":"down")+"'>"+(s.trend==="UP"?"▲":"▼")+" "+s.trend+"</td>"+
+          "<td><span style='font-weight:600;color:var(--txt-bright)'>&#8377;"+s.price.toLocaleString("en-IN")+"</span><small style='"+pctC+"'>"+pct+"</small></td>"+
+          "<td class='"+(s.trend==="UP"?"up":"down")+"'>"+(s.trend==="UP"?"&#9650;":"&#9660;")+" "+s.trend+"</td>"+
           "<td style='"+(s.momentum>0?"color:var(--green)":"color:var(--red)")+"'>"+(s.momentum>0?"+":"")+s.momentum+"%</td>"+
           "<td><span style='font-family:var(--font-mono)'>"+s.rsi+"</span><small>"+s.rsi_label+"</small></td>"+
-          "<td>"+s.volume_ratio+"× <small>"+s.volume_label+"</small></td>"+
+          "<td>"+s.volume_ratio+"&times; <small>"+s.volume_label+"</small></td>"+
           "<td class='"+(s.breakout==="YES"?"breakout-yes":"")+"'>"+s.breakout+"</td>"+
           "<td>"+scoreBar(s.score)+"</td>"+
           "<td><span class='badge "+sigClass(s.signal)+"'>"+s.signal+"</span></td>";
-        row.addEventListener("click", function(){ loadChart(s.symbol); });
+        row.addEventListener("click", function(){ loadChart(s.symbol, s.signal); });
         if (lastSignals[s.symbol] && lastSignals[s.symbol]!==s.signal && s.signal!=="HOLD") {
           try { alertSound.play(); } catch(e) {}
-          addAlert("<b>"+s.symbol+"</b> → <b>"+s.signal+"</b> @ ₹"+s.price, s.signal_class);
+          addAlert("<b>"+s.symbol+"</b> &#8594; <b>"+s.signal+"</b> @ &#8377;"+s.price, s.signal_class);
         }
         lastSignals[s.symbol] = s.signal;
         sigBody.appendChild(row);
@@ -457,35 +593,59 @@ function initNav(activePage) {
       updateStats(signals);
     }
 
+    /* ── Fetch all symbols concurrently ─────────────────────────── */
     async function fetchSignals() {
       var syms = wlInput.value.trim();
       if (!syms) return;
+      var symbolList = syms.split(",").map(function(s){return s.trim().toUpperCase();}).filter(Boolean);
       showLoading(true);
+
+      /* Show skeleton rows while loading */
+      sigBody.innerHTML = symbolList.map(function(s){
+        return "<tr style='opacity:0.3'><td class='sym-cell'>"+s+"</td>"+
+          "<td colspan='8' style='color:var(--txt-dim);font-size:12px'>Fetching...</td></tr>";
+      }).join("");
+
       try {
-        var res = await fetch(BASE_URL+"/signals?symbols="+encodeURIComponent(syms));
-        if (!res.ok) throw new Error("HTTP "+res.status);
-        var data = await res.json();
-        renderTable(data.signals);
-        if (data.errors && data.errors.length)
-          data.errors.forEach(function(e){ addAlert("⚠ "+e.symbol+": "+e.error,"error"); });
-        if (data.signals.length && !chart) loadChart(data.signals[0].symbol);
+        var results = await Promise.allSettled(symbolList.map(fetchSymbol));
+        var signals = [];
+        var errors  = [];
+        results.forEach(function(r, i) {
+          if (r.status==="fulfilled" && r.value.signal) {
+            signals.push(r.value.signal);
+          } else {
+            errors.push(symbolList[i] + ": " + (r.reason ? r.reason.message : "no data"));
+          }
+        });
+
+        renderTable(signals);
+        errors.forEach(function(e){ addAlert("&#9888; "+e, "error"); });
+
+        /* Auto-load chart for first successful symbol */
+        if (signals.length && !chart) {
+          var first = _candleCache[signals[0].symbol];
+          if (first) renderChart(signals[0].symbol, first.candles, signals[0].signal);
+        }
       } catch(err) {
-        sigBody.innerHTML = "<tr><td colspan='9' style='text-align:center;padding:48px'>" +
-          "<div style='font-size:32px;margin-bottom:12px'>🔌</div>" +
-          "<div style='color:var(--txt-dim)'>Backend offline at <span style='color:var(--saffron);font-family:var(--font-mono)'>"+BASE_URL+"</span></div>" +
-          "<div style='font-size:12px;color:var(--txt-muted);margin-top:8px'>Start the Python server or update the URL in Admin → System</div></td></tr>";
-        addAlert("Backend unreachable: "+err.message,"error");
-      } finally { showLoading(false); }
+        sigBody.innerHTML = "<tr><td colspan='9' style='text-align:center;padding:48px'>"+
+          "<div style='font-size:32px;margin-bottom:12px'>&#128246;</div>"+
+          "<div style='color:var(--txt-dim)'>Could not fetch market data.</div>"+
+          "<div style='font-size:12px;color:var(--txt-muted);margin-top:8px'>Check your internet connection and try again.</div></td></tr>";
+        addAlert("Fetch error: "+err.message, "error");
+      } finally {
+        showLoading(false);
+      }
     }
 
+    /* ── Chart ──────────────────────────────────────────────────── */
     function initChart() {
       if (typeof LightweightCharts === "undefined") return;
       chart = LightweightCharts.createChart(chartEl, {
-        width: chartEl.clientWidth, height: 420,
-        layout: { background:{color:"#080d1a"}, textColor:"#c4d4e8" },
-        grid:   { vertLines:{color:"rgba(255,255,255,0.04)"}, horzLines:{color:"rgba(255,255,255,0.04)"} },
-        rightPriceScale: { borderColor:"rgba(255,255,255,0.08)" },
-        timeScale: { borderColor:"rgba(255,255,255,0.08)", timeVisible:true }
+        width:chartEl.clientWidth, height:420,
+        layout:{ background:{color:"#080d1a"}, textColor:"#c4d4e8" },
+        grid:  { vertLines:{color:"rgba(255,255,255,0.04)"}, horzLines:{color:"rgba(255,255,255,0.04)"} },
+        rightPriceScale:{ borderColor:"rgba(255,255,255,0.08)" },
+        timeScale:{ borderColor:"rgba(255,255,255,0.08)", timeVisible:true }
       });
       candleSeries = chart.addCandlestickSeries({
         upColor:"#00e676", downColor:"#ff3d57",
@@ -494,33 +654,54 @@ function initNav(activePage) {
       window.addEventListener("resize", function(){ chart.applyOptions({width:chartEl.clientWidth}); });
     }
 
-    async function loadChart(symbol) {
+    function renderChart(symbol, candles, signalHint) {
       if (!chart) initChart();
-      if (!chart) return;
+      if (!chart || !candles.length) return;
+
+      /* Highlight active row */
       document.querySelectorAll("#signals-body tr").forEach(function(r){ r.classList.remove("active-row"); });
       var ar = document.querySelector("tr[data-symbol='"+symbol+"']");
       if (ar) ar.classList.add("active-row");
-      try {
-        var res = await fetch(BASE_URL+"/chart/"+encodeURIComponent(symbol)+"?period=3mo&interval=1d");
-        if (!res.ok) throw new Error("HTTP "+res.status);
-        var data = await res.json();
-        candleSeries.setData(data.candles);
-        chart.timeScale().fitContent();
-        var t = document.getElementById("chart-title");
-        if (!t) {
-          t = document.createElement("div"); t.id="chart-title"; t.className="chart-title";
-          chartEl.parentNode.insertBefore(t, chartEl);
-        }
-        t.innerHTML = symbol+" &nbsp;—&nbsp; 3-Month Daily";
-      } catch(e) { addAlert("Chart error for "+symbol+": "+e.message,"error"); }
+
+      candleSeries.setData(candles);
+      chart.timeScale().fitContent();
+
+      /* Chart title */
+      var t = document.getElementById("chart-title");
+      if (!t) {
+        t = document.createElement("div"); t.id="chart-title"; t.className="chart-title";
+        chartEl.parentNode.insertBefore(t, chartEl);
+      }
+      var signalBadge = signalHint
+        ? " <span class='badge "+sigClass(signalHint)+"' style='font-size:11px;margin-left:8px'>"+signalHint+"</span>"
+        : "";
+      t.innerHTML = symbol + " &nbsp;&#8212;&nbsp; 6-Month Daily" + signalBadge;
     }
 
+    async function loadChart(symbol, signalHint) {
+      /* Use cache if available, else fetch */
+      var cached = _candleCache[symbol];
+      if (cached && cached.candles.length) {
+        renderChart(symbol, cached.candles, signalHint);
+        return;
+      }
+      try {
+        var result = await fetchSymbol(symbol);
+        if (result.candles.length) renderChart(symbol, result.candles, signalHint||"");
+      } catch(e) {
+        addAlert("Chart error for "+symbol+": "+e.message, "error");
+      }
+    }
+
+    /* ── Boot ───────────────────────────────────────────────────── */
     window.addEventListener("DOMContentLoaded", function() {
+      /* Hide splash */
       setTimeout(function(){
-        if(splashEl){splashEl.style.opacity="0";setTimeout(function(){splashEl.style.display="none";},500);}
+        if(splashEl){ splashEl.style.opacity="0"; setTimeout(function(){ splashEl.style.display="none"; },500); }
       },1600);
-      if(refreshBtn) refreshBtn.addEventListener("click", fetchSignals);
+      if(refreshBtn) refreshBtn.addEventListener("click", function(){ _candleCache={}; fetchSignals(); });
       fetchSignals();
+      /* Auto-refresh every 5 min */
       refreshTimer = setInterval(fetchSignals, 300000);
     });
   </script>
