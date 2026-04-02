@@ -88,11 +88,19 @@ a { color: inherit; text-decoration: none; }
 button { cursor: pointer; font-family: var(--font-body); }
 input, textarea, select { font-family: var(--font-mono); }
 
-/* ── Wave flow canvas background ────────────────────────────────── */
+/* ── Code stream canvas background ─────────────────────────────── */
 #matrix-canvas {
-  position: fixed; inset: 0; z-index: 0;
+  position: fixed;
+  top: 0; left: 0;
+  /* Use 100vw/100vh — covers full viewport including scrollbar gutter */
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
   pointer-events: none;
   opacity: 0.5;
+  /* Prevent canvas from affecting page layout */
+  display: block;
+  overflow: hidden;
 }
 
 /* Vignette overlay — keeps centre readable */
@@ -1162,4 +1170,104 @@ select.field-input option { background: var(--ink3); }
 @media (max-width: 600px) {
   .nav-breadcrumb { display: none; }
   .nav-back-btn span.back-label { display: none; }
+}
+
+/* ═══════════════════════════════════════════════════════
+   EVENFLOW — Watchlist Back Button & Active Bar
+═══════════════════════════════════════════════════════ */
+
+/* ── In-panel back button (index grid ↔ detail) ─────── */
+.wl-back-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 16px 8px 12px;
+  background: var(--ink4);
+  border: 1px solid var(--line2);
+  border-radius: var(--r);
+  color: var(--txt-dim);
+  font-size: 12px; font-weight: 700;
+  font-family: var(--font-body);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: var(--t);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.wl-back-btn:hover {
+  color: var(--txt-bright);
+  border-color: var(--saffron);
+  background: var(--saffron-dim);
+  transform: translateX(-3px);
+}
+.wl-back-btn:active { transform: translateX(-1px); }
+
+.wl-back-arrow {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 50%;
+  background: var(--ink5); border: 1px solid var(--line2);
+  font-size: 13px; flex-shrink: 0;
+  transition: var(--t);
+}
+.wl-back-btn:hover .wl-back-arrow {
+  background: var(--saffron-dim);
+  border-color: rgba(255,149,0,0.4);
+  color: var(--saffron);
+}
+
+/* ── Active watchlist bar (below panel, above table) ─── */
+.wl-active-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 18px;
+  background: var(--ink3);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  margin-bottom: 16px;
+  animation: fadeUp 0.2s var(--ease);
+}
+.wl-active-bar-left { display: flex; align-items: center; gap: 10px; }
+.wl-active-bar-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wl-active-bar-label {
+  font-size: 10px; font-weight: 600; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--txt-muted);
+}
+.wl-active-bar-name {
+  font-family: var(--font-display);
+  font-size: 16px; letter-spacing: 0.06em;
+  color: var(--saffron);
+}
+.wl-active-bar-count {
+  font-family: var(--font-mono);
+  font-size: 11px; color: var(--txt-dim);
+}
+.wl-active-bar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* ── Change watchlist button ────────────────────────── */
+.wl-change-btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 7px 16px;
+  background: transparent;
+  border: 1px solid rgba(255,149,0,0.3);
+  border-radius: var(--r);
+  color: var(--saffron);
+  font-size: 12px; font-weight: 600;
+  font-family: var(--font-body);
+  cursor: pointer;
+  transition: var(--t);
+}
+.wl-change-btn:hover {
+  background: var(--saffron-dim);
+  border-color: var(--saffron);
+  box-shadow: 0 0 14px var(--saffron-glow);
+  transform: translateY(-1px);
+}
+
+/* ── Index detail view animation ────────────────────── */
+#idx-detail-view {
+  animation: fadeUp 0.18s var(--ease);
+}
+#idx-grid-view {
+  animation: fadeUp 0.18s var(--ease);
 }

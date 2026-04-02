@@ -6,7 +6,7 @@
   <title>Admin Panel — evenflow</title>
   <link rel="stylesheet" href="styles.css"/>
   <style>
-    #matrix-canvas { opacity: 0.18 !important; }
+    #matrix-canvas { opacity: 0.22 !important; }
   </style>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
   <script>
@@ -685,152 +685,203 @@ function initNav(activePage) {
 
 <script>
 /* ═══════════════════════════════════════════════════════════════════
-   EVENFLOW — Horizontal Wave Flow Background
-   Left-to-right streams of Nifty 50 stock names riding sine waves.
-   Each row undulates independently — offset phase, amplitude, speed.
-   Colours: saffron → gold → green gradient per row.
+   EVENFLOW — Code Stream Background v3
+   Sparse horizontal rows of code-style text flowing left → right.
+   Each row is an independent sine wave with its own phase/speed.
+   Feels like source code scrolling across the screen.
 ═══════════════════════════════════════════════════════════════════ */
 (function() {
   var canvas = document.getElementById("matrix-canvas");
   if (!canvas) return;
   var ctx = canvas.getContext("2d");
 
-  /* ── Nifty 50 tickers + financial symbols ─────────────────────── */
-  var NIFTY_TOKENS = [
-    "RELIANCE","TCS","HDFCBANK","INFY","ICICIBANK",
-    "HINDUNILVR","ITC","SBIN","BHARTIARTL","KOTAKBANK",
-    "LT","AXISBANK","ASIANPAINT","MARUTI","SUNPHARMA",
-    "TITAN","BAJFINANCE","WIPRO","ONGC","POWERGRID",
-    "NTPC","ULTRACEMCO","NESTLEIND","HCLTECH","DIVISLAB",
-    "TECHM","BAJAJ-AUTO","TATAMOTORS","COALINDIA","GRASIM",
-    "TATASTEEL","JSWSTEEL","ADANIENT","ADANIPORTS","CIPLA",
-    "DRREDDY","INDUSINDBK","BRITANNIA","EICHERMOT","SBILIFE",
-    "HDFCLIFE","BPCL","HEROMOTOCO","APOLLOHOSP","TATACONSUM",
-    "BAJAJFINSV","HINDALCO","UPL","M&M","SHREECEM",
-    "▲","▼","BUY","SELL","HOLD","₹","%","RSI","EMA","MACD",
-    "0.00","1.23","▲2.4%","▼0.8%","52W","PE","EPS","VOL"
+  /* ── Code-style token pool ────────────────────────────────────── */
+  /* Mix of: NSE tickers, function calls, variable assignments,
+     financial values, operators — feels like real trading code     */
+  var CODE_LINES = [
+    /* Nifty 50 tickers */
+    "RELIANCE.NS","TCS.NS","HDFCBANK.NS","INFY.NS","ICICIBANK.NS",
+    "BHARTIARTL.NS","KOTAKBANK.NS","AXISBANK.NS","SBIN.NS","WIPRO.NS",
+    "HINDUNILVR.NS","MARUTI.NS","SUNPHARMA.NS","TITAN.NS","HCLTECH.NS",
+    "BAJFINANCE.NS","TATAMOTORS.NS","NTPC.NS","ONGC.NS","POWERGRID.NS",
+    "ADANIENT.NS","TATASTEEL.NS","JSWSTEEL.NS","COALINDIA.NS","ITC.NS",
+    "TECHM.NS","DIVISLAB.NS","CIPLA.NS","DRREDDY.NS","BRITANNIA.NS",
+    /* Code-style expressions */
+    "rsi(14)","ema(20)","ema(50)","macd(12,26,9)","atr(14)","roc(10)",
+    "if (rsi > 70)","if (ema20 > ema50)","return BUY","return SELL",
+    "signal = HOLD","score += 30","score += 20","score += 15",
+    "vol_ratio = 1.8","change_pct = +2.4","close = 2847.30",
+    "breakout = true","trend = UP","momentum > 0",
+    "fetch(RELIANCE.NS)","fetch(TCS.NS)","computeSignal()",
+    "watchlist.push()","portfolio.add()","alert(BUY, INFY)",
+    /* Financial values */
+    "₹2,847.30","₹3,512.15","₹1,689.40","₹1,423.70","₹478.25",
+    "+2.4%","-0.8%","+1.2%","-1.9%","+0.6%",
+    "PE: 24.3","EPS: 89.4","52W: 3,180","VOL: 2.1M",
+    "▲ 18.50","▼ 12.30","→ HOLD","↑ BUY","↓ SELL"
   ];
 
-  /* ── Row config ───────────────────────────────────────────────── */
-  var FONT_SIZE   = 13;
-  var GAP         = 52;   /* horizontal gap between tokens */
-  var rows        = [];
+  /* ── Layout constants ─────────────────────────────────────────── */
+  var FONT_SIZE  = 12;          /* px — crisp monospace size        */
+  var ROW_GAP    = 48;          /* px between row baselines — sparse */
+  var TOKEN_GAP  = 22;          /* px added after each token        */
+  var TRAIL_LEN  = 5;           /* tokens that glow behind head     */
+  var rows       = [];
 
-  /* Colour palette — each row cycles through brand colours */
-  var ROW_PALETTES = [
-    { head:"rgba(0,230,118,1)",   trail:"rgba(0,180,90,",   glow:"rgba(0,230,118,0.4)"  },  /* green */
-    { head:"rgba(255,160,0,1)",   trail:"rgba(200,120,0,",  glow:"rgba(255,160,0,0.35)" },  /* saffron */
-    { head:"rgba(0,200,118,1)",   trail:"rgba(0,160,90,",   glow:"rgba(0,200,118,0.3)"  },  /* mid green */
-    { head:"rgba(255,200,0,1)",   trail:"rgba(200,150,0,",  glow:"rgba(255,200,0,0.3)"  },  /* gold */
-    { head:"rgba(0,176,255,0.9)", trail:"rgba(0,130,200,",  glow:"rgba(0,176,255,0.3)"  },  /* blue accent */
-    { head:"rgba(0,230,118,0.7)", trail:"rgba(0,170,80,",   glow:"rgba(0,230,118,0.2)"  },  /* faint green */
+  /* ── Colour palette — 1 per row, cycling ─────────────────────── */
+  var PALETTES = [
+    { h:"rgba(0,230,118,0.9)",  t:"0,200,100,",  g:"rgba(0,230,118,0.3)" },  /* green      */
+    { h:"rgba(255,160,0,0.85)", t:"210,130,0,",  g:"rgba(255,160,0,0.25)"},  /* saffron    */
+    { h:"rgba(0,220,110,0.75)", t:"0,180,88,",   g:"rgba(0,220,110,0.2)" },  /* mid-green  */
+    { h:"rgba(255,200,50,0.8)", t:"200,155,0,",  g:"rgba(255,200,50,0.2)"},  /* gold       */
+    { h:"rgba(0,176,255,0.7)",  t:"0,130,210,",  g:"rgba(0,176,255,0.2)" },  /* blue       */
+    { h:"rgba(0,230,118,0.5)",  t:"0,190,90,",   g:"rgba(0,230,118,0.12)"},  /* faint grn  */
   ];
 
-  function buildTokenStream() {
-    /* Shuffle Nifty tokens so each row gets a different mix */
-    var arr = NIFTY_TOKENS.slice();
-    for (var i = arr.length-1; i > 0; i--) {
-      var j = Math.floor(Math.random()*(i+1));
-      var tmp = arr[i]; arr[i]=arr[j]; arr[j]=tmp;
+  /* ── Build a token stream for one row ────────────────────────── */
+  function buildStream() {
+    var arr = CODE_LINES.slice();
+    /* Fisher-Yates shuffle */
+    for (var i = arr.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
     }
-    /* Repeat to fill wide screens */
-    while (arr.length < 120) arr = arr.concat(arr);
-    return arr;
+    /* Pre-compute pixel widths so positions are accurate */
+    ctx.font = FONT_SIZE + "px 'DM Mono', monospace";
+    var tokens = [];
+    var cx = 0;
+    /* Repeat enough times to fill the widest screen + wrap buffer */
+    var full = arr.concat(arr).concat(arr);
+    for (var k = 0; k < full.length; k++) {
+      var w = ctx.measureText(full[k]).width;
+      tokens.push({ text: full[k], x: cx, w: w });
+      cx += w + TOKEN_GAP;
+    }
+    return { tokens: tokens, totalW: cx };
   }
 
+  /* ── Initialise rows ──────────────────────────────────────────── */
   function initRows() {
+    ctx.font = FONT_SIZE + "px 'DM Mono', monospace";
     rows = [];
-    var numRows = Math.ceil(canvas.height / GAP) + 2;
+    /* Only create rows that fit — no overcrowding */
+    var numRows = Math.floor(canvas.height / ROW_GAP);
+    /* Skip every other row to keep it sparse (odd indices only) */
     for (var i = 0; i < numRows; i++) {
-      var pal = ROW_PALETTES[i % ROW_PALETTES.length];
+      /* Vary density: ~60% of rows are visible, 40% are gaps */
+      if (Math.random() < 0.40) continue;
+      var pal = PALETTES[i % PALETTES.length];
+      var stream = buildStream();
       rows.push({
-        y:          (i + 0.5) * GAP,               /* base vertical position */
-        x:          -(Math.random() * 800),         /* stagger start positions */
-        speed:      0.4 + Math.random() * 0.9,      /* scroll speed px/frame */
-        tokens:     buildTokenStream(),             /* what to render */
-        phase:      Math.random() * Math.PI * 2,    /* sine wave phase offset */
-        amplitude:  6 + Math.random() * 14,         /* wave height in px */
-        freq:       0.008 + Math.random() * 0.006,  /* wave frequency */
-        trailLen:   6 + Math.floor(Math.random()*8),/* how many tokens fade behind head */
-        pal:        pal,
-        bright:     Math.random() < 0.15,           /* occasional bright row */
-        time:       Math.random() * 1000            /* independent time counter */
+        y:        ROW_GAP * i + ROW_GAP * 0.7,
+        offset:   Math.random() * stream.totalW,   /* random start pos  */
+        speed:    0.35 + Math.random() * 0.55,     /* slow, readable     */
+        stream:   stream,
+        phase:    Math.random() * Math.PI * 2,
+        amp:      3 + Math.random() * 7,           /* subtle wave height */
+        freq:     0.003 + Math.random() * 0.003,   /* slow wave freq     */
+        time:     Math.random() * 500,
+        pal:      pal,
+        headIdx:  0                                 /* current head token */
       });
     }
   }
 
-  /* ── Resize ───────────────────────────────────────────────────── */
+  /* ── Resize — use full document width, not just viewport ─────── */
   function resize() {
-    canvas.width  = window.innerWidth;
-    canvas.height = window.innerHeight;
+    /* Use clientWidth to avoid scrollbar gap */
+    canvas.width  = document.documentElement.clientWidth  ||
+                    document.body.clientWidth ||
+                    window.innerWidth;
+    canvas.height = document.documentElement.clientHeight ||
+                    document.body.clientHeight ||
+                    window.innerHeight;
     initRows();
   }
-  window.addEventListener("resize", resize);
+  window.addEventListener("resize", function() {
+    clearTimeout(window._canvasResizeTimer);
+    window._canvasResizeTimer = setTimeout(resize, 100);
+  });
   resize();
 
   /* ── Draw loop ────────────────────────────────────────────────── */
-  function draw() {
-    /* Fade trail — lower alpha = longer ghost */
-    ctx.fillStyle = "rgba(4,6,15,0.15)";
+  var lastTime = 0;
+  function draw(ts) {
+    var dt = Math.min((ts - lastTime) / 16.67, 3); /* cap at 3× normal */
+    lastTime = ts;
+
+    /* Clear with slight fade — longer alpha = longer trailing ghost  */
+    ctx.fillStyle = "rgba(4,6,15,0.22)";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    var W = canvas.width;
+    ctx.font = FONT_SIZE + "px 'DM Mono', monospace";
 
     for (var ri = 0; ri < rows.length; ri++) {
       var row = rows[ri];
-      row.time  += 0.016;
-      row.x     += row.speed;
+      row.time   += 0.012 * dt;
+      row.offset += row.speed * dt;
 
-      /* Wrap row x when all tokens have scrolled off-screen right */
-      var totalWidth = row.tokens.length * GAP;
-      if (row.x > totalWidth) row.x -= totalWidth;
+      /* Wrap offset */
+      if (row.offset > row.stream.totalW) row.offset -= row.stream.totalW;
 
-      var pal = row.pal;
-      ctx.font = FONT_SIZE + "px 'DM Mono', monospace";
+      var tokens    = row.stream.tokens;
+      var totalW    = row.stream.totalW;
+      var pal       = row.pal;
 
-      /* Render tokens */
-      for (var ti = 0; ti < row.tokens.length; ti++) {
-        var tx = (ti * GAP) - row.x;
-
-        /* Only draw what's on screen + a small margin */
-        if (tx < -GAP * 2 || tx > W + GAP * 2) continue;
-
-        /* Sine wave vertical displacement */
-        var wave = Math.sin(row.time * 1.2 + ti * row.freq * 80 + row.phase) * row.amplitude;
-        var ty   = row.y + wave;
-
-        /* Figure out how far back in the trail this token is */
-        /* Treat tokens left of current x as "trail", right as "ahead" */
-        var headTokenIdx = Math.floor(row.x / GAP) % row.tokens.length;
-        var distFromHead = (ti - headTokenIdx + row.tokens.length) % row.tokens.length;
-
-        var isHead  = distFromHead === 0;
-        var inTrail = distFromHead <= row.trailLen;
-        var depth   = distFromHead; /* 0 = head, higher = further back */
-
-        if (isHead) {
-          ctx.fillStyle   = pal.head;
-          ctx.shadowBlur  = row.bright ? 20 : 12;
-          ctx.shadowColor = pal.glow;
-          ctx.globalAlpha = 1;
-        } else if (inTrail) {
-          var fade = 1 - (depth / (row.trailLen + 1));
-          ctx.fillStyle   = pal.trail + (fade * 0.85) + ")";
-          ctx.shadowBlur  = 4;
-          ctx.shadowColor = pal.glow;
-          ctx.globalAlpha = fade;
-        } else {
-          /* Far behind — very faint ambient */
-          var ambAlpha = 0.04 + Math.random() * 0.04;
-          ctx.fillStyle   = pal.trail + ambAlpha + ")";
-          ctx.shadowBlur  = 0;
-          ctx.globalAlpha = ambAlpha;
-        }
-
-        ctx.fillText(row.tokens[ti], tx, ty);
+      /* Find head token index — the one currently at centre-left */
+      var headX = row.offset;
+      var headTi = 0;
+      for (var k = 0; k < tokens.length; k++) {
+        if (tokens[k].x >= headX) { headTi = k; break; }
       }
 
-      /* Reset alpha/shadow after each row */
+      /* Render visible tokens */
+      for (var ti = 0; ti < tokens.length; ti++) {
+        /* Screen x = token's absolute position minus current scroll offset */
+        var sx = tokens[ti].x - row.offset;
+
+        /* Handle wrap-around: if token scrolled off right, check if it
+           should re-appear on the left from the next loop of the stream */
+        if (sx < -(tokens[ti].w + TOKEN_GAP * 2)) {
+          sx += totalW;
+        }
+
+        /* Cull — skip anything outside canvas */
+        if (sx > canvas.width + 60 || sx < -120) continue;
+
+        /* How far is this token from the head? */
+        var dist = (ti - headTi + tokens.length) % tokens.length;
+
+        /* Subtle sine wave */
+        var wave = Math.sin(row.time + ti * 0.18 + row.phase) * row.amp;
+        var sy   = row.y + wave;
+
+        /* Render based on distance from head */
+        if (dist === 0) {
+          /* Head token — crisp, glowing */
+          ctx.globalAlpha = 0.92;
+          ctx.fillStyle   = pal.h;
+          ctx.shadowBlur  = 10;
+          ctx.shadowColor = pal.g;
+        } else if (dist <= TRAIL_LEN) {
+          /* Trail — smooth fade */
+          var f = 1 - dist / (TRAIL_LEN + 1);
+          ctx.globalAlpha = f * 0.7;
+          ctx.fillStyle   = "rgba(" + pal.t + (f * 0.9) + ")";
+          ctx.shadowBlur  = 3;
+          ctx.shadowColor = pal.g;
+        } else {
+          /* Ambient — very faint, no glow, gives depth */
+          var ambA = 0.06 + (Math.sin(row.time * 0.3 + ti) * 0.5 + 0.5) * 0.06;
+          ctx.globalAlpha = ambA;
+          ctx.fillStyle   = "rgba(" + pal.t + "0.5)";
+          ctx.shadowBlur  = 0;
+        }
+
+        ctx.fillText(tokens[ti].text, sx, sy);
+      }
+
+      /* Reset per row */
       ctx.globalAlpha = 1;
       ctx.shadowBlur  = 0;
       ctx.shadowColor = "transparent";
@@ -839,7 +890,7 @@ function initNav(activePage) {
     requestAnimationFrame(draw);
   }
 
-  draw();
+  requestAnimationFrame(draw);
 })();
 
 </script>
