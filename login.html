@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Sign In — evenflow</title>
+  <link rel="stylesheet" href="styles.css"/>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
+  <script>
+/**
+ * evenflow — auth.js  v4
+ * Super Admin: shamitrai71 / super124
+ *
+ * All code is wrapped in a single try/catch so a localStorage block
+ * (file://, Safari ITP, private mode) can never prevent functions loading.
+ */
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   STORAGE — completely safe wrapper; falls back to in-memory object
+───────────────────────────────────────────────────────────────────────────── */
+var _mem = {};          // in-memory fallback when localStorage is unavailable
+var _useLS = false;
+
+try {
+  localStorage.setItem("_ab_test", "1");
+  localStorage.removeItem("_ab_test");
+  _useLS = true;
+} catch(e) {
+  console.warn("evenflow: localStorage unavailable, using in-memory storage.");
+}
+
+var _store = {
+  get: function(k) {
+    try { return _useLS ? localStorage.getItem(k) : (_mem[k] !== undefined ? _mem[k] : null); }
+    catch(e) { return _mem[k] !== undefined ? _mem[k] : null; }
+  },
+  set: function(k, v) {
+    try { if (_useLS) localStorage.setItem(k, v); } catch(e) {}
+    _mem[k] = v;   // always write memory copy as backup
+  },
+  remove: function(k) {
+    try { if (_useLS) localStorage.removeItem(k); } catch(e) {}
+    delete _mem[k];
+  }
+};
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   CONSTANTS & SEED DATA
+───────────────────────────────────────────────────────────────────────────── */
+var AUTH_KEY      = "evenflow_session";
+var USERS_KEY     = "evenflow_users";
+var APPROVALS_KEY = "evenflow_approvals";
+
+var DEFAULT_USERS = [
+  {
+    id: "u1", name: "Shamit Rai", username: "shamitrai71",
+    email: "shamitrai71@evenflow.app", password: "super124",
+    role: "superadmin", status: "active",
+    watchlist: "RELIANCE.NS,TCS.NS,HDFCBANK.NS,INFY.NS,WIPRO.NS,ICICIBANK.NS",
+    created: "2024-01-01"
+  },
+  {
+    id: "u2", name: "Admin User", username: "admin",
+    email: "admin@evenflow.app", password: "admin123",
+    role: "admin", status: "active",
+    watchlist: "RELIANCE.NS,TCS.NS,HDFCBANK.NS",
+    created: "2024-03-15"
+  }
+];
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   USER STORE
+───────────────────────────────────────────────────────────────────────────── */
+function getUsers() {
+  var raw = _store.get(USERS_KEY);
+  if (!raw) {
+    _store.set(USERS_KEY, JSON.stringify(DEFAULT_USERS));
+    return DEFAULT_USERS.slice();
+  }
+  try {
+    var users = JSON.parse(raw);
+    /* Ensure correct super-admin is always present */
+    var hasSA = false;
+    for (var i = 0; i < users.length; i++) {
+      if (users[i].role === "superadmin") {
+        users[i].username = "shamitrai71";
+        users[i].password = "super124";
+        users[i].name     = "Shamit Rai";
+        users[i].status   = "active";
+        hasSA = true;
+        break;
+      }
+    }
+    if (!hasSA) users.unshift(DEFAULT_USERS[0]);
+    return users;
+  } catch(e) {
+    return DEFAULT_USERS.slice();
+  }
+}
+
+function saveUsers(users) {
+  _store.set(USERS_KEY, JSON.stringify(users));
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   APPROVAL QUEUE
+───────────────────────────────────────────────────────────────────────────── */
+function getApprovals() {
+  var raw = _store.get(APPROVALS_KEY);
+  if (!raw) return [];
+  try { return JSON.parse(raw); } catch(e) { return []; }
+}
+
+function saveApprovals(list) {
+  _store.set(APPROVALS_KEY, JSON.stringify(list));
+}
+
+function getPendingApprovals() {
+  return getApprovals().filter(function(a) { return a.status === "pending"; });
+}
+
+function pendingCount() {
+  return getPendingApprovals().length;
+}
+
+function queueApproval(user) {
+  var list = getApprovals();
+  list.push({
+    id: "a" + Date.now(),
+    userId: user.id, userName: user.name,
+    userEmail: user.email, username: user.username,
+    role: user.role,
+    requestedAt: new Date().toISOString(),
+    status: "pending", note: ""
+  });
+  saveApprovals(list);
+}
+
+function processApproval(approvalId, action, note) {
+  var list = getApprovals();
+  var approval = null;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === approvalId) { approval = list[i]; break; }
+  }
+  if (!approval) return { ok: false, error: "Not found." };
+  approval.status      = action;
+  approval.note        = note || "";
+  approval.processedAt = new Date().toISOString();
+  saveApprovals(list);
+
+  var users = getUsers();
+  for (var j = 0; j < users.length; j++) {
+    if (users[j].id === approval.userId) {
+      users[j].status = action === "approved" ? "active" : "inactive";
+      break;
+    }
+  }
+  saveUsers(users);
+  return { ok: true };
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   SESSION
+───────────────────────────────────────────────────────────────────────────── */
+function getSession() {
+  var raw = _store.get(AUTH_KEY);
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch(e) { return null; }
+}
+
+function setSession(user) {
+  var s = {
+    id: user.id, name: user.name, username: user.username,
+    email: user.email, role: user.role,
+    watchlist: user.watchlist, loginAt: new Date().toISOString()
+  };
+  _store.set(AUTH_KEY, JSON.stringify(s));
+  return s;
+}
+
+function clearSession() {
+  _store.remove(AUTH_KEY);
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   AUTH FUNCTIONS  (these are what pages call)
+───────────────────────────────────────────────────────────────────────────── */
+function login(identifier, password) {
+  var users = getUsers();
+  var id    = (identifier || "").toLowerCase().trim();
+  var user  = null;
+  for (var i = 0; i < users.length; i++) {
+    var u = users[i];
+    var matchU = u.username && u.username.toLowerCase() === id;
+    var matchE = u.email    && u.email.toLowerCase()    === id;
+    if ((matchU || matchE) && u.password === password) { user = u; break; }
+  }
+  if (!user)
+    return { ok: false, error: "Invalid username/email or password." };
+  if (user.status === "pending")
+    return { ok: false, error: "Your account is awaiting Super Admin approval." };
+  if (user.status !== "active")
+    return { ok: false, error: "Account inactive. Contact the Super Admin." };
+  return { ok: true, session: setSession(user) };
+}
+
+function logout() {
+  clearSession();
+  window.location.href = "login.html";
+}
+
+function requireAuth(requiredRole) {
+  var session = getSession();
+  if (!session) { window.location.href = "login.html"; return null; }
+  if (requiredRole) {
+    var allowed = Array.isArray(requiredRole) ? requiredRole : [requiredRole];
+    if (allowed.indexOf(session.role) === -1) { window.location.href = "index.html"; return null; }
+  }
+  return session;
+}
+
+function redirectIfLoggedIn() {
+  if (getSession()) window.location.href = "index.html";
+}
+
+function isSuperAdmin(s) { return s != null && s.role === "superadmin"; }
+function isAdmin(s)      { return s != null && (s.role === "admin" || s.role === "superadmin"); }
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   NAVBAR
+───────────────────────────────────────────────────────────────────────────── */
+function initNav(activePage) {
+  var session  = getSession();
+  var navRight = document.querySelector(".nav-right");
+  if (!session || !navRight) return;
+
+  var pages = [
+    { href: "index.html",   label: "Dashboard", id: "dashboard" },
+    { href: "alerts.html",  label: "Alerts",    id: "alerts"    },
+    { href: "profile.html", label: "Profile",   id: "profile"   }
+  ];
+
+  if (isSuperAdmin(session)) {
+    var cnt = pendingCount();
+    pages.push({
+      href: "admin.html",
+      label: "Admin" + (cnt > 0 ? ' <span class="nav-badge">' + cnt + "</span>" : ""),
+      id: "admin"
+    });
+  }
+
+  var html = "";
+  for (var i = 0; i < pages.length; i++) {
+    var cls = activePage === pages[i].id ? " active" : "";
+    html += '<a href="' + pages[i].href + '" class="' + cls + '">' + pages[i].label + "</a>";
+  }
+  html += '<a href="#" class="nav-logout" onclick="logout();return false;">Logout</a>';
+  navRight.innerHTML = html;
+}
+
+  </script>
+</head>
+<body class="login-page">
+
+<div class="login-box">
+  <div class="login-logo-svg">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="60" height="60">
+      <defs>
+        <linearGradient id="lrg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#ff9500"/><stop offset="50%" stop-color="#ffcc00"/><stop offset="100%" stop-color="#00e676"/>
+        </linearGradient>
+        <radialGradient id="lbg" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#1a2a1a"/><stop offset="100%" stop-color="#04060f"/>
+        </radialGradient>
+        <linearGradient id="lwg" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#ff9500" stop-opacity="0.2"/>
+          <stop offset="40%" stop-color="#ff9500"/>
+          <stop offset="60%" stop-color="#00e676"/>
+          <stop offset="100%" stop-color="#00e676" stop-opacity="0.2"/>
+        </linearGradient>
+        <filter id="lgl"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <clipPath id="lcc"><circle cx="60" cy="60" r="54"/></clipPath>
+      </defs>
+      <circle cx="60" cy="60" r="57" fill="none" stroke="url(#lrg)" stroke-width="2.5"/>
+      <circle cx="60" cy="60" r="54" fill="url(#lbg)"/>
+      <g clip-path="url(#lcc)" filter="url(#lgl)">
+        <path d="M10 68 C22 62,30 74,42 68 C54 62,62 74,74 68 C86 62,94 74,110 68" fill="none" stroke="#00e676" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
+        <path d="M10 60 C22 50,30 70,42 60 C54 50,62 70,74 60 C86 50,94 70,110 60" fill="none" stroke="url(#lwg)" stroke-width="3" stroke-linecap="round"/>
+        <path d="M10 52 C22 42,30 62,42 52 C54 42,62 62,74 52 C86 42,94 62,110 52" fill="none" stroke="#ff9500" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
+        <circle cx="42" cy="60" r="2.5" fill="#ff9500"/>
+        <circle cx="74" cy="60" r="2.5" fill="#00e676"/>
+      </g>
+    </svg>
+  </div>
+  <h1>EVENFLOW</h1>
+  <p class="sub">Algo Signal Intelligence Platform</p>
+
+  <div class="form-group">
+    <label class="field-label">Username or Email</label>
+    <input type="text" id="login-id" class="field-input"
+           placeholder="shamitrai71 or you@example.com" autocomplete="username"
+           style="margin-top:0"/>
+    <div class="form-error" id="err-id"></div>
+  </div>
+
+  <div class="form-group">
+    <label class="field-label">Password</label>
+    <input type="password" id="login-pass" class="field-input"
+           placeholder="••••••••" autocomplete="current-password"
+           style="margin-top:0"/>
+    <div class="form-error" id="err-pass"></div>
+  </div>
+
+  <div class="form-error" id="err-main"
+       style="display:block;margin-bottom:16px;font-size:13px;"></div>
+
+  <button class="login-submit" onclick="handleLogin()">SIGN IN →</button>
+
+  <div class="login-divider"></div>
+
+  <p style="text-align:center;color:var(--txt-dim);font-size:12px;line-height:1.8">
+    Access is by invitation only.<br/>
+    Contact <span style="color:var(--saffron)">shamitrai71</span> to request an account.
+  </p>
+
+  <!-- Demo credentials -->
+  <div style="margin-top:20px">
+    <button id="demo-toggle"
+      onclick="var d=document.getElementById('demo-creds');d.style.display=d.style.display==='none'?'block':'none';this.textContent=d.style.display==='none'?'▸ SHOW DEMO CREDENTIALS':'▾ HIDE DEMO CREDENTIALS'"
+      style="width:100%;background:var(--ink4);border:1px solid var(--line2);border-radius:var(--r);
+             color:var(--txt-dim);font-size:10px;font-weight:700;letter-spacing:0.14em;
+             padding:9px;cursor:pointer;font-family:var(--font-body);transition:var(--t)">
+      ▸ SHOW DEMO CREDENTIALS
+    </button>
+    <div id="demo-creds" style="display:none;margin-top:10px;background:var(--ink4);
+         border:1px solid var(--line2);border-radius:var(--r);padding:14px 16px">
+      <div style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--line)">
+        <div style="font-size:10px;letter-spacing:0.12em;text-transform:uppercase;
+             color:var(--saffron);font-weight:700;margin-bottom:6px">⭐ Super Admin</div>
+        <div style="font-family:var(--font-mono);font-size:12px;display:flex;justify-content:space-between">
+          <span style="color:var(--txt-dim)">username</span>
+          <span style="color:var(--txt-bright)">shamitrai71</span>
+        </div>
+        <div style="font-family:var(--font-mono);font-size:12px;display:flex;justify-content:space-between;margin-top:4px">
+          <span style="color:var(--txt-dim)">password</span>
+          <span style="color:var(--txt-bright)">super124</span>
+        </div>
+        <button onclick="fillCreds('shamitrai71','super124')"
+          style="margin-top:8px;width:100%;background:var(--saffron-dim);border:1px solid rgba(255,149,0,0.2);
+                 border-radius:var(--r);color:var(--saffron);font-size:11px;font-weight:700;
+                 padding:6px;cursor:pointer;font-family:var(--font-body);letter-spacing:0.08em">
+          USE THESE CREDENTIALS
+        </button>
+      </div>
+      <div>
+        <div style="font-size:10px;letter-spacing:0.12em;text-transform:uppercase;
+             color:var(--blue);font-weight:700;margin-bottom:6px">🔵 Admin</div>
+        <div style="font-family:var(--font-mono);font-size:12px;display:flex;justify-content:space-between">
+          <span style="color:var(--txt-dim)">username</span>
+          <span style="color:var(--txt-bright)">admin</span>
+        </div>
+        <div style="font-family:var(--font-mono);font-size:12px;display:flex;justify-content:space-between;margin-top:4px">
+          <span style="color:var(--txt-dim)">password</span>
+          <span style="color:var(--txt-bright)">admin123</span>
+        </div>
+        <button onclick="fillCreds('admin','admin123')"
+          style="margin-top:8px;width:100%;background:var(--blue-dim);border:1px solid rgba(0,176,255,0.2);
+                 border-radius:var(--r);color:var(--blue);font-size:11px;font-weight:700;
+                 padding:6px;cursor:pointer;font-family:var(--font-body);letter-spacing:0.08em">
+          USE THESE CREDENTIALS
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <p class="login-footer">evenflow © 2025 &nbsp;·&nbsp; NSE / BSE Algo Signals</p>
+</div>
+
+<script>
+  redirectIfLoggedIn();
+
+  function clearErrors() {
+    ["err-id","err-pass","err-main"].forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) { el.textContent = ""; el.style.display = "none"; }
+    });
+  }
+  function showErr(id, msg) {
+    var el = document.getElementById(id);
+    if (el) { el.textContent = msg; el.style.display = "block"; }
+  }
+  function fillCreds(u, p) {
+    document.getElementById("login-id").value   = u;
+    document.getElementById("login-pass").value = p;
+    document.getElementById("demo-creds").style.display = "none";
+    document.getElementById("demo-toggle").textContent = "▸ SHOW DEMO CREDENTIALS";
+  }
+  function handleLogin() {
+    clearErrors();
+    var id   = document.getElementById("login-id").value.trim();
+    var pass = document.getElementById("login-pass").value;
+    if (!id)   { showErr("err-id",   "Username or email is required."); return; }
+    if (!pass) { showErr("err-pass", "Password is required.");          return; }
+    var result = login(id, pass);
+    if (result.ok) {
+      window.location.href = "index.html";
+    } else {
+      showErr("err-main", result.error);
+    }
+  }
+  document.addEventListener("keydown", function(e) { if (e.key === "Enter") handleLogin(); });
+</script>
+</body>
+</html>

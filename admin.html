@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Admin Panel — evenflow</title>
+  <link rel="stylesheet" href="styles.css"/>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
+  <script>
+/**
+ * evenflow — auth.js  v4
+ * Super Admin: shamitrai71 / super124
+ *
+ * All code is wrapped in a single try/catch so a localStorage block
+ * (file://, Safari ITP, private mode) can never prevent functions loading.
+ */
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   STORAGE — completely safe wrapper; falls back to in-memory object
+───────────────────────────────────────────────────────────────────────────── */
+var _mem = {};          // in-memory fallback when localStorage is unavailable
+var _useLS = false;
+
+try {
+  localStorage.setItem("_ab_test", "1");
+  localStorage.removeItem("_ab_test");
+  _useLS = true;
+} catch(e) {
+  console.warn("evenflow: localStorage unavailable, using in-memory storage.");
+}
+
+var _store = {
+  get: function(k) {
+    try { return _useLS ? localStorage.getItem(k) : (_mem[k] !== undefined ? _mem[k] : null); }
+    catch(e) { return _mem[k] !== undefined ? _mem[k] : null; }
+  },
+  set: function(k, v) {
+    try { if (_useLS) localStorage.setItem(k, v); } catch(e) {}
+    _mem[k] = v;   // always write memory copy as backup
+  },
+  remove: function(k) {
+    try { if (_useLS) localStorage.removeItem(k); } catch(e) {}
+    delete _mem[k];
+  }
+};
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   CONSTANTS & SEED DATA
+───────────────────────────────────────────────────────────────────────────── */
+var AUTH_KEY      = "evenflow_session";
+var USERS_KEY     = "evenflow_users";
+var APPROVALS_KEY = "evenflow_approvals";
+
+var DEFAULT_USERS = [
+  {
+    id: "u1", name: "Shamit Rai", username: "shamitrai71",
+    email: "shamitrai71@evenflow.app", password: "super124",
+    role: "superadmin", status: "active",
+    watchlist: "RELIANCE.NS,TCS.NS,HDFCBANK.NS,INFY.NS,WIPRO.NS,ICICIBANK.NS",
+    created: "2024-01-01"
+  },
+  {
+    id: "u2", name: "Admin User", username: "admin",
+    email: "admin@evenflow.app", password: "admin123",
+    role: "admin", status: "active",
+    watchlist: "RELIANCE.NS,TCS.NS,HDFCBANK.NS",
+    created: "2024-03-15"
+  }
+];
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   USER STORE
+───────────────────────────────────────────────────────────────────────────── */
+function getUsers() {
+  var raw = _store.get(USERS_KEY);
+  if (!raw) {
+    _store.set(USERS_KEY, JSON.stringify(DEFAULT_USERS));
+    return DEFAULT_USERS.slice();
+  }
+  try {
+    var users = JSON.parse(raw);
+    /* Ensure correct super-admin is always present */
+    var hasSA = false;
+    for (var i = 0; i < users.length; i++) {
+      if (users[i].role === "superadmin") {
+        users[i].username = "shamitrai71";
+        users[i].password = "super124";
+        users[i].name     = "Shamit Rai";
+        users[i].status   = "active";
+        hasSA = true;
+        break;
+      }
+    }
+    if (!hasSA) users.unshift(DEFAULT_USERS[0]);
+    return users;
+  } catch(e) {
+    return DEFAULT_USERS.slice();
+  }
+}
+
+function saveUsers(users) {
+  _store.set(USERS_KEY, JSON.stringify(users));
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   APPROVAL QUEUE
+───────────────────────────────────────────────────────────────────────────── */
+function getApprovals() {
+  var raw = _store.get(APPROVALS_KEY);
+  if (!raw) return [];
+  try { return JSON.parse(raw); } catch(e) { return []; }
+}
+
+function saveApprovals(list) {
+  _store.set(APPROVALS_KEY, JSON.stringify(list));
+}
+
+function getPendingApprovals() {
+  return getApprovals().filter(function(a) { return a.status === "pending"; });
+}
+
+function pendingCount() {
+  return getPendingApprovals().length;
+}
+
+function queueApproval(user) {
+  var list = getApprovals();
+  list.push({
+    id: "a" + Date.now(),
+    userId: user.id, userName: user.name,
+    userEmail: user.email, username: user.username,
+    role: user.role,
+    requestedAt: new Date().toISOString(),
+    status: "pending", note: ""
+  });
+  saveApprovals(list);
+}
+
+function processApproval(approvalId, action, note) {
+  var list = getApprovals();
+  var approval = null;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === approvalId) { approval = list[i]; break; }
+  }
+  if (!approval) return { ok: false, error: "Not found." };
+  approval.status      = action;
+  approval.note        = note || "";
+  approval.processedAt = new Date().toISOString();
+  saveApprovals(list);
+
+  var users = getUsers();
+  for (var j = 0; j < users.length; j++) {
+    if (users[j].id === approval.userId) {
+      users[j].status = action === "approved" ? "active" : "inactive";
+      break;
+    }
+  }
+  saveUsers(users);
+  return { ok: true };
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   SESSION
+───────────────────────────────────────────────────────────────────────────── */
+function getSession() {
+  var raw = _store.get(AUTH_KEY);
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch(e) { return null; }
+}
+
+function setSession(user) {
+  var s = {
+    id: user.id, name: user.name, username: user.username,
+    email: user.email, role: user.role,
+    watchlist: user.watchlist, loginAt: new Date().toISOString()
+  };
+  _store.set(AUTH_KEY, JSON.stringify(s));
+  return s;
+}
+
+function clearSession() {
+  _store.remove(AUTH_KEY);
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   AUTH FUNCTIONS  (these are what pages call)
+───────────────────────────────────────────────────────────────────────────── */
+function login(identifier, password) {
+  var users = getUsers();
+  var id    = (identifier || "").toLowerCase().trim();
+  var user  = null;
+  for (var i = 0; i < users.length; i++) {
+    var u = users[i];
+    var matchU = u.username && u.username.toLowerCase() === id;
+    var matchE = u.email    && u.email.toLowerCase()    === id;
+    if ((matchU || matchE) && u.password === password) { user = u; break; }
+  }
+  if (!user)
+    return { ok: false, error: "Invalid username/email or password." };
+  if (user.status === "pending")
+    return { ok: false, error: "Your account is awaiting Super Admin approval." };
+  if (user.status !== "active")
+    return { ok: false, error: "Account inactive. Contact the Super Admin." };
+  return { ok: true, session: setSession(user) };
+}
+
+function logout() {
+  clearSession();
+  window.location.href = "login.html";
+}
+
+function requireAuth(requiredRole) {
+  var session = getSession();
+  if (!session) { window.location.href = "login.html"; return null; }
+  if (requiredRole) {
+    var allowed = Array.isArray(requiredRole) ? requiredRole : [requiredRole];
+    if (allowed.indexOf(session.role) === -1) { window.location.href = "index.html"; return null; }
+  }
+  return session;
+}
+
+function redirectIfLoggedIn() {
+  if (getSession()) window.location.href = "index.html";
+}
+
+function isSuperAdmin(s) { return s != null && s.role === "superadmin"; }
+function isAdmin(s)      { return s != null && (s.role === "admin" || s.role === "superadmin"); }
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   NAVBAR
+───────────────────────────────────────────────────────────────────────────── */
+function initNav(activePage) {
+  var session  = getSession();
+  var navRight = document.querySelector(".nav-right");
+  if (!session || !navRight) return;
+
+  var pages = [
+    { href: "index.html",   label: "Dashboard", id: "dashboard" },
+    { href: "alerts.html",  label: "Alerts",    id: "alerts"    },
+    { href: "profile.html", label: "Profile",   id: "profile"   }
+  ];
+
+  if (isSuperAdmin(session)) {
+    var cnt = pendingCount();
+    pages.push({
+      href: "admin.html",
+      label: "Admin" + (cnt > 0 ? ' <span class="nav-badge">' + cnt + "</span>" : ""),
+      id: "admin"
+    });
+  }
+
+  var html = "";
+  for (var i = 0; i < pages.length; i++) {
+    var cls = activePage === pages[i].id ? " active" : "";
+    html += '<a href="' + pages[i].href + '" class="' + cls + '">' + pages[i].label + "</a>";
+  }
+  html += '<a href="#" class="nav-logout" onclick="logout();return false;">Logout</a>';
+  navRight.innerHTML = html;
+}
+  </script>
+</head>
+<body>
+<nav class="navbar">
+  <div class="nav-left">
+    <img src="assets/logo.svg" class="logo-small" alt="evenflow" onerror="this.style.display='none'"/>
+    <span class="nav-brand">EVENFLOW</span>
+    <div class="nav-ticker" style="background:rgba(255,149,0,0.1);border-color:rgba(255,149,0,0.2);color:var(--saffron)">ADMIN</div>
+  </div>
+  <div class="nav-right"></div>
+</nav>
+
+<div class="page-container">
+  <div class="page-header">
+    <div>
+      <h1>ADMIN <span class="hl">PANEL</span></h1>
+      <p class="page-subtitle">Super Admin · Full system access</p>
+    </div>
+    <div id="pending-banner" class="pending-banner">
+      ⚡ <span id="pending-text"></span>
+      &nbsp;<a onclick="switchTab('approvals')">Review now →</a>
+    </div>
+  </div>
+
+  <div class="stats-row" id="admin-stats"></div>
+
+  <div class="panel-tabs">
+    <button class="panel-tab active" id="ptab-approvals" onclick="switchTab('approvals')">
+      Approvals <span id="tab-badge" style="display:none" class="nav-badge"></span>
+    </button>
+    <button class="panel-tab" id="ptab-users"   onclick="switchTab('users')">Users</button>
+    <button class="panel-tab" id="ptab-history" onclick="switchTab('history')">History</button>
+    <button class="panel-tab" id="ptab-system"  onclick="switchTab('system')">System</button>
+  </div>
+
+  <!-- APPROVALS -->
+  <div id="tab-panel-approvals" class="tab-panel active">
+    <div id="approvals-list" class="approval-list"></div>
+  </div>
+
+  <!-- USERS -->
+  <div id="tab-panel-users" class="tab-panel">
+    <div class="section-head">
+      <h3>USER ACCOUNTS</h3>
+      <button class="btn btn-primary" onclick="toggleAddUser()">+ Create User</button>
+    </div>
+    <div class="add-user-panel" id="add-user-form">
+      <div class="card-label">New Account Details</div>
+      <div class="add-user-grid">
+        <div><label class="field-label">Full Name *</label><input type="text"  id="nu-name"     class="field-input" placeholder="Jane Doe"/></div>
+        <div><label class="field-label">Username *</label><input type="text"  id="nu-username" class="field-input" placeholder="janetrader"/></div>
+        <div><label class="field-label">Email *</label><input type="email" id="nu-email"    class="field-input" placeholder="jane@example.com"/></div>
+        <div><label class="field-label">Password *</label><input type="text"  id="nu-pass"     class="field-input" placeholder="Temporary password"/></div>
+        <div><label class="field-label">Role</label>
+          <select id="nu-role" class="field-input">
+            <option value="user">user</option>
+            <option value="admin">admin</option>
+          </select>
+        </div>
+        <div><label class="field-label">Default Watchlist</label><input type="text" id="nu-watchlist" class="field-input" placeholder="RELIANCE.NS,TCS.NS"/></div>
+      </div>
+      <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--txt-dim);cursor:pointer;margin-bottom:18px">
+        <input type="checkbox" id="nu-auto" style="accent-color:var(--saffron);width:16px;height:16px"/>
+        Activate immediately (skip approval queue)
+      </label>
+      <button class="btn btn-primary" onclick="createUser()">Create Account</button>
+      <button class="btn" style="margin-left:10px" onclick="toggleAddUser()">Cancel</button>
+      <span id="add-msg" style="font-size:12px;margin-left:14px;display:none;font-family:var(--font-mono)"></span>
+    </div>
+    <table class="users-table" style="background:var(--ink2);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden">
+      <thead><tr>
+        <th>Name</th><th>Username</th><th>Email</th><th>Role</th>
+        <th>Status</th><th>Watchlist</th><th>Created</th><th>Actions</th>
+      </tr></thead>
+      <tbody id="users-body"></tbody>
+    </table>
+  </div>
+
+  <!-- HISTORY -->
+  <div id="tab-panel-history" class="tab-panel">
+    <div class="section-head"><h3>APPROVAL HISTORY</h3></div>
+    <table class="users-table" style="background:var(--ink2);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden">
+      <thead><tr>
+        <th>User</th><th>Username</th><th>Email</th><th>Role</th>
+        <th>Requested</th><th>Processed</th><th>Decision</th><th>Note</th>
+      </tr></thead>
+      <tbody id="history-body"></tbody>
+    </table>
+  </div>
+
+  <!-- SYSTEM -->
+  <div id="tab-panel-system" class="tab-panel">
+    <div class="section-head"><h3>SYSTEM CONFIGURATION</h3></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
+      <div class="card">
+        <div class="card-label">Backend API URL</div>
+        <div style="display:flex;gap:10px;align-items:center">
+          <input type="text" id="sys-api-url" class="field-input" placeholder="http://localhost:8000" style="flex:1"/>
+          <button class="btn" onclick="testApi()">Test</button>
+          <button class="btn btn-primary" onclick="saveApi()">Save</button>
+        </div>
+        <div id="api-result" style="font-size:12px;font-family:var(--font-mono);margin-top:10px;min-height:18px"></div>
+      </div>
+      <div class="card">
+        <div class="card-label">Default Watchlist</div>
+        <div style="display:flex;gap:10px;align-items:center">
+          <input type="text" id="sys-wl" class="field-input" placeholder="RELIANCE.NS,TCS.NS,…" style="flex:1"/>
+          <button class="btn btn-primary" onclick="saveWl()">Save</button>
+        </div>
+        <p style="font-size:11px;color:var(--txt-dim);margin-top:10px">Applied to new users without a watchlist.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  var session = requireAuth("superadmin");
+  if (session) {
+    initNav("admin");
+    document.getElementById("sys-api-url").value = _store.get("evenflow_api_url") || "http://localhost:8000";
+    document.getElementById("sys-wl").value = _store.get("evenflow_default_watchlist") || "RELIANCE.NS,TCS.NS,HDFCBANK.NS,INFY.NS";
+    renderAll();
+  }
+
+  function switchTab(name) {
+    document.querySelectorAll(".panel-tab").forEach(function(b){ b.classList.remove("active"); });
+    document.querySelectorAll(".tab-panel").forEach(function(p){ p.classList.remove("active"); });
+    var btn=document.getElementById("ptab-"+name), panel=document.getElementById("tab-panel-"+name);
+    if(btn) btn.classList.add("active");
+    if(panel) panel.classList.add("active");
+    if(name==="approvals") renderApprovals();
+    if(name==="users")     renderUsers();
+    if(name==="history")   renderHistory();
+  }
+
+  function renderAll() { renderStats(); renderApprovals(); renderUsers(); renderHistory(); }
+
+  function renderStats() {
+    var u=getUsers();
+    var active=u.filter(function(x){return x.status==="active";}).length;
+    var pending=u.filter(function(x){return x.status==="pending";}).length;
+    var pCount=pendingCount();
+    document.getElementById("admin-stats").innerHTML=
+      pill("Total Users",u.length,"")+pill("Active",active,"green")+
+      pill("Pending Approval",pending,"gold")+pill("Inactive",u.length-active-pending,"red");
+    var badge=document.getElementById("tab-badge");
+    pCount>0?(badge.textContent=pCount,badge.style.display="inline-flex"):badge.style.display="none";
+    var banner=document.getElementById("pending-banner");
+    if(pCount>0){document.getElementById("pending-text").textContent=pCount+" account"+(pCount>1?"s":"")+" awaiting approval";banner.style.display="flex";}
+    else banner.style.display="none";
+  }
+
+  function pill(l,v,c){return "<div class='stat-pill'><div class='label'>"+l+"</div><div class='value "+c+"'>"+v+"</div></div>";}
+
+  function renderApprovals() {
+    var pending=getPendingApprovals(), el=document.getElementById("approvals-list");
+    if(!pending.length){
+      el.innerHTML="<div class='empty-state'><div class='empty-icon'>✅</div><p>All caught up — no pending approvals.</p></div>";
+      return;
+    }
+    el.innerHTML=pending.map(function(a){
+      return "<div class='approval-card' id='ac-"+a.id+"'>"+
+        "<div>"+
+          "<div class='approval-name'>"+esc(a.userName)+"</div>"+
+          "<div class='approval-meta'>"+
+            "Username: <b>"+esc(a.username||"—")+"</b><br/>"+
+            "Email: <b>"+esc(a.userEmail)+"</b><br/>"+
+            "Role: <b>"+esc(a.role)+"</b><br/>"+
+            "Requested: "+fmt(a.requestedAt)+
+          "</div>"+
+          "<textarea class='note-input' id='note-"+a.id+"' rows='2' placeholder='Optional note for audit log…'></textarea>"+
+        "</div>"+
+        "<div class='approval-actions'>"+
+          "<button class='btn-approve' onclick='doApprove(\""+a.id+"\")'>✓ Approve</button>"+
+          "<button class='btn-reject'  onclick='doReject(\""+a.id+"\")'>✗ Reject</button>"+
+        "</div>"+
+      "</div>";
+    }).join("");
+  }
+
+  function doApprove(id){var n=document.getElementById("note-"+id);processApproval(id,"approved",n?n.value:"");markDone("ac-"+id,"approved");}
+  function doReject(id) {var n=document.getElementById("note-"+id);processApproval(id,"rejected",n?n.value:"");markDone("ac-"+id,"rejected");}
+  function markDone(cid,r){var c=document.getElementById(cid);if(c){c.classList.add("resolving");c.style.borderLeftColor=r==="approved"?"var(--green)":"var(--red)";}setTimeout(renderAll,400);}
+
+  function renderUsers() {
+    var users=getUsers(), tbody=document.getElementById("users-body");
+    tbody.innerHTML=users.map(function(u){
+      var isMe=u.id===session.id;
+      var actions=isMe?"<span style='font-size:11px;color:var(--txt-muted)'>(you)</span>":
+        "<button class='btn btn-green' style='font-size:11px;padding:4px 10px;margin-right:6px' onclick='toggleStatus(\""+u.id+"\")'>"+
+        (u.status==="active"?"Deactivate":"Activate")+"</button>"+
+        "<button class='btn btn-danger' style='font-size:11px;padding:4px 10px' onclick='deleteUser(\""+u.id+"\")'>Delete</button>";
+      return "<tr>"+
+        "<td style='color:var(--txt-bright);font-weight:600'>"+esc(u.name)+"</td>"+
+        "<td style='font-family:var(--font-mono);color:var(--txt-dim)'>"+esc(u.username||"—")+"</td>"+
+        "<td>"+esc(u.email)+"</td>"+
+        "<td><span class='badge role-"+u.role+"'>"+u.role+"</span></td>"+
+        "<td class='status-"+u.status+"'>"+u.status+"</td>"+
+        "<td style='font-size:11px;color:var(--txt-dim);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' title='"+esc(u.watchlist||"")+"'>"+esc(u.watchlist||"—")+"</td>"+
+        "<td style='font-family:var(--font-mono);font-size:11px;color:var(--txt-dim)'>"+esc(u.created||"—")+"</td>"+
+        "<td>"+actions+"</td>"+
+      "</tr>";
+    }).join("");
+  }
+
+  function toggleStatus(id){var u=getUsers();for(var i=0;i<u.length;i++){if(u[i].id===id){u[i].status=u[i].status==="active"?"inactive":"active";break;}}saveUsers(u);renderAll();}
+  function deleteUser(id){if(!confirm("Permanently delete this user?")) return;saveUsers(getUsers().filter(function(u){return u.id!==id;}));renderAll();}
+  function toggleAddUser(){var f=document.getElementById("add-user-form");f.style.display=f.style.display==="none"?"block":"none";}
+
+  function createUser(){
+    var name=document.getElementById("nu-name").value.trim();
+    var uname=document.getElementById("nu-username").value.trim().toLowerCase();
+    var email=document.getElementById("nu-email").value.trim();
+    var pass=document.getElementById("nu-pass").value;
+    var role=document.getElementById("nu-role").value;
+    var wl=document.getElementById("nu-watchlist").value.trim();
+    var auto=document.getElementById("nu-auto").checked;
+    var msg=document.getElementById("add-msg");
+    if(!name||!email||!pass){setMsg(msg,"✗ Name, email and password are required.","var(--red)");return;}
+    var users=getUsers();
+    for(var i=0;i<users.length;i++){
+      if(users[i].email.toLowerCase()===email.toLowerCase()){setMsg(msg,"✗ Email already in use.","var(--red)");return;}
+      if(uname&&users[i].username&&users[i].username===uname){setMsg(msg,"✗ Username taken.","var(--red)");return;}
+    }
+    var nu={id:"u"+Date.now(),name:name,username:uname||"u"+Date.now(),email:email,password:pass,
+            role:role,status:auto?"active":"pending",watchlist:wl||(_store.get("evenflow_default_watchlist")||"RELIANCE.NS,TCS.NS"),
+            created:new Date().toISOString().split("T")[0]};
+    users.push(nu); saveUsers(users);
+    if(!auto) queueApproval(nu);
+    setMsg(msg, auto?"✓ User created and activated.":"✓ Created — pending approval.", auto?"var(--green)":"var(--gold)");
+    ["nu-name","nu-username","nu-email","nu-pass","nu-watchlist"].forEach(function(id){document.getElementById(id).value="";});
+    document.getElementById("nu-auto").checked=false;
+    setTimeout(function(){msg.style.display="none";toggleAddUser();},2000);
+    renderAll();
+  }
+
+  function setMsg(el,t,c){el.textContent=t;el.style.color=c;el.style.display="inline";}
+
+  function renderHistory(){
+    var all=getApprovals().slice().reverse(), tbody=document.getElementById("history-body");
+    if(!all.length){tbody.innerHTML="<tr><td colspan='8' style='text-align:center;padding:36px;color:var(--txt-dim)'>No history yet.</td></tr>";return;}
+    tbody.innerHTML=all.map(function(a){
+      var cls="hist-"+(a.status||"pending");
+      return "<tr>"+
+        "<td style='color:var(--txt-bright);font-weight:600'>"+esc(a.userName)+"</td>"+
+        "<td style='font-family:var(--font-mono);color:var(--txt-dim)'>"+esc(a.username||"—")+"</td>"+
+        "<td style='font-size:12px'>"+esc(a.userEmail)+"</td>"+
+        "<td><span class='badge role-"+(a.role||"user")+"'>"+(a.role||"user")+"</span></td>"+
+        "<td style='font-size:11px;font-family:var(--font-mono);color:var(--txt-dim)'>"+fmt(a.requestedAt)+"</td>"+
+        "<td style='font-size:11px;font-family:var(--font-mono);color:var(--txt-dim)'>"+(a.processedAt?fmt(a.processedAt):"—")+"</td>"+
+        "<td class='"+cls+"' style='font-size:11px;font-weight:700;font-family:var(--font-mono)'>"+(a.status||"pending").toUpperCase()+"</td>"+
+        "<td style='font-size:11px;color:var(--txt-dim)'>"+esc(a.note||"—")+"</td>"+
+      "</tr>";
+    }).join("");
+  }
+
+  async function testApi(){
+    var url=document.getElementById("sys-api-url").value.trim();
+    var res=document.getElementById("api-result");
+    res.textContent="Testing…";res.style.color="var(--txt-dim)";
+    try{var r=await fetch(url+"/health",{signal:AbortSignal.timeout(5000)});var d=await r.json();res.textContent="✓ Connected — "+d.time;res.style.color="var(--green)";}
+    catch(e){res.textContent="✗ Cannot reach "+url;res.style.color="var(--red)";}
+  }
+  function saveApi(){_store.set("evenflow_api_url",document.getElementById("sys-api-url").value.trim());toast("API URL saved");}
+  function saveWl(){_store.set("evenflow_default_watchlist",document.getElementById("sys-wl").value.trim());toast("Watchlist saved");}
+
+  function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+  function fmt(iso){if(!iso)return"—";try{var d=new Date(iso);return d.toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"})+" "+d.toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit"});}catch(e){return iso;}}
+  function toast(msg){var t=document.createElement("div");t.className="toast";t.textContent="✓ "+msg;document.body.appendChild(t);setTimeout(function(){t.remove();},2500);}
+</script>
+</body>
+</html>

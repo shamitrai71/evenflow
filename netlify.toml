@@ -1,0 +1,42 @@
+# evenflow — Netlify deployment config
+
+[build]
+  publish = "."
+
+# Root "/" loads the splash screen first, which redirects to login
+[[redirects]]
+  from   = "/"
+  to     = "/splash.html"
+  status = 200
+
+[[redirects]]
+  from   = "/dashboard"
+  to     = "/index.html"
+  status = 200
+
+[[redirects]]
+  from   = "/login"
+  to     = "/login.html"
+  status = 200
+
+[[redirects]]
+  from   = "/admin"
+  to     = "/admin.html"
+  status = 200
+
+[[redirects]]
+  from   = "/profile"
+  to     = "/profile.html"
+  status = 200
+
+[[redirects]]
+  from   = "/alerts"
+  to     = "/alerts.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options        = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy        = "strict-origin-when-cross-origin"
