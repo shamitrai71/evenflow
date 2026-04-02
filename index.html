@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>Dashboard — evenflow</title>
   <link rel="stylesheet" href="styles.css"/>
+  <style>
+    /* Dashboard: subdued matrix so tables/charts are readable */
+    #matrix-canvas { opacity: 0.28 !important; }
+    /* matrix-opacity-override */
+  </style>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
   <script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
   <script>
@@ -261,6 +266,7 @@ function initNav(activePage) {
   </script>
 </head>
 <body>
+<canvas id="matrix-canvas"></canvas>
 
   <div id="splash-screen">
     <div class="splash-inner">
@@ -331,11 +337,114 @@ function initNav(activePage) {
       <div class="stat-pill"><div class="label">HOLD</div><div class="value gold" id="stat-hold">—</div></div>
     </div>
 
-    <div id="controls">
-      <label>Watchlist</label>
-      <input id="watchlist-input" type="text" placeholder="RELIANCE.NS,TCS.NS,INFY.NS..."/>
-      <button id="refresh-btn">↺ Refresh Signals</button>
+    <!-- ═══════════════════════════════════════════════════════
+         EVENFLOW — Watchlist Manager
+    ═══════════════════════════════════════════════════════ -->
+    <div class="wl-panel" id="wl-panel">
+      <div class="wl-panel-header" onclick="toggleWLPanel()">
+        <div class="wl-panel-title">
+          WATCHLIST MANAGER
+          <span class="wl-active-name" id="wl-active-label">Custom</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <span style="font-size:12px;color:var(--txt-dim);font-family:var(--font-mono)" id="wl-stock-count">0 stocks</span>
+          <span class="wl-chevron">▼</span>
+        </div>
+      </div>
+
+      <div class="wl-panel-body">
+        <!-- Tab bar -->
+        <div class="wl-tabs">
+          <button class="wl-tab active" onclick="wlTab('indices',this)">Nifty Indices</button>
+          <button class="wl-tab"        onclick="wlTab('search',this)">Search & Add</button>
+          <button class="wl-tab"        onclick="wlTab('saved',this)">Saved Lists</button>
+        </div>
+
+        <!-- ── TAB 1: Nifty Index Presets ────────────────── -->
+        <div class="wl-tab-panel active" id="wltp-indices">
+          <p style="font-size:12px;color:var(--txt-dim);margin-bottom:14px">
+            Click an index to instantly load all its constituent stocks into your watchlist.
+          </p>
+          <div class="index-grid" id="index-grid"></div>
+          <div style="margin-top:12px;padding:12px 14px;background:var(--ink4);border-radius:var(--r);border:1px solid var(--line)">
+            <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;color:var(--txt-dim);text-transform:uppercase;margin-bottom:8px">
+              Current Stocks in Watchlist
+            </div>
+            <div class="chips-wrap" id="idx-chips">
+              <span class="chips-empty">Select an index above to load stocks</span>
+            </div>
+            <button class="btn btn-primary" style="font-size:12px;margin-top:4px" onclick="applyWatchlist('index')">
+              ▶ Run Signals on This Index
+            </button>
+          </div>
+        </div>
+
+        <!-- ── TAB 2: Search & Custom Build ─────────────── -->
+        <div class="wl-tab-panel" id="wltp-search">
+          <div class="suggest-wrap">
+            <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;color:var(--txt-dim);text-transform:uppercase;margin-bottom:8px">
+              Search NSE / BSE Stocks
+            </div>
+            <div class="suggest-input-row">
+              <div style="position:relative;flex:1">
+                <input type="text" id="stock-search" class="suggest-input"
+                       placeholder="Type name or symbol e.g. Reliance, HDFC, Infosys..."
+                       autocomplete="off" spellcheck="false"
+                       oninput="onSearchInput(this.value)"
+                       onkeydown="onSearchKey(event)"/>
+                <div class="suggest-dropdown" id="suggest-drop"></div>
+              </div>
+            </div>
+          </div>
+          <div class="chips-label">
+            <span>YOUR CUSTOM WATCHLIST</span>
+            <span class="chips-count" id="custom-chip-count">0 stocks</span>
+          </div>
+          <div class="chips-wrap" id="custom-chips">
+            <span class="chips-empty">Search above to add stocks</span>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px">
+            <button class="btn btn-primary" style="font-size:12px" onclick="applyWatchlist('custom')">
+              ▶ Run Signals
+            </button>
+            <button class="btn" style="font-size:12px" onclick="saveCustomWatchlist()">
+              💾 Save This List
+            </button>
+            <button class="btn btn-danger" style="font-size:12px" onclick="clearCustom()">
+              Clear All
+            </button>
+          </div>
+        </div>
+
+        <!-- ── TAB 3: Saved Watchlists ───────────────────── -->
+        <div class="wl-tab-panel" id="wltp-saved">
+          <div class="saved-wl-list" id="saved-wl-list">
+            <div style="text-align:center;padding:24px;color:var(--txt-dim);font-size:12px">
+              No saved watchlists yet. Build a custom list and save it!
+            </div>
+          </div>
+          <div class="new-wl-row" style="margin-top:8px">
+            <input type="text" id="new-wl-name" class="new-wl-input"
+                   placeholder="Give your watchlist a name e.g. 'My Top Picks'..."
+                   maxlength="40"/>
+            <button class="btn btn-primary" style="font-size:12px;white-space:nowrap" onclick="saveCustomWatchlist()">
+              + Save Current List
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
+
+    <!-- Hidden input that feeds the signal engine (unchanged) -->
+    <input id="watchlist-input" type="hidden"/>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px">
+      <div style="font-size:12px;color:var(--txt-dim);font-family:var(--font-mono)" id="wl-run-label">
+        Running signals on: <span style="color:var(--saffron)" id="wl-run-name">—</span>
+      </div>
+      <button id="refresh-btn" style="font-size:12px">↺ Refresh Signals</button>
+    </div>
+
 
     <table id="signals-table">
       <thead>
@@ -693,6 +802,651 @@ function initNav(activePage) {
       }
     }
 
+    /* ═══════════════════════════════════════════════════════════
+       EVENFLOW — Watchlist Manager (client-side)
+    ═══════════════════════════════════════════════════════════ */
+
+    /* ── Nifty index data ────────────────────────────────────── */
+    var NIFTY_INDICES = {
+      "NIFTY 50": {
+        sector: "Broad Market",
+        stocks: ["RELIANCE.NS","TCS.NS","HDFCBANK.NS","INFY.NS","ICICIBANK.NS",
+                 "HINDUNILVR.NS","ITC.NS","SBIN.NS","BHARTIARTL.NS","KOTAKBANK.NS",
+                 "LT.NS","AXISBANK.NS","ASIANPAINT.NS","MARUTI.NS","SUNPHARMA.NS",
+                 "TITAN.NS","BAJFINANCE.NS","WIPRO.NS","ONGC.NS","POWERGRID.NS",
+                 "NTPC.NS","ULTRACEMCO.NS","NESTLEIND.NS","HCLTECH.NS","DIVISLAB.NS",
+                 "TECHM.NS","BAJAJ-AUTO.NS","TATAMOTORS.NS","COALINDIA.NS","GRASIM.NS",
+                 "TATASTEEL.NS","JSWSTEEL.NS","ADANIENT.NS","ADANIPORTS.NS","CIPLA.NS",
+                 "DRREDDY.NS","INDUSINDBK.NS","BRITANNIA.NS","EICHERMOT.NS","SBILIFE.NS",
+                 "HDFCLIFE.NS","BPCL.NS","HEROMOTOCO.NS","APOLLOHOSP.NS","TATACONSUM.NS",
+                 "BAJAJFINSV.NS","HINDALCO.NS","UPL.NS","M&M.NS","SHREECEM.NS"]
+      },
+      "NIFTY NEXT 50": {
+        sector: "Broad Market",
+        stocks: ["ADANIGREEN.NS","ADANITRANS.NS","AMBUJACEM.NS","AUROPHARMA.NS",
+                 "BANDHANBNK.NS","BERGEPAINT.NS","BEL.NS","BOSCHLTD.NS","CHOLAFIN.NS",
+                 "COLPAL.NS","CONCOR.NS","CUMMINSIND.NS","DABUR.NS","DLF.NS",
+                 "GAIL.NS","GODREJCP.NS","HAVELLS.NS","ICICIGI.NS","ICICIPRULI.NS",
+                 "INDUSTOWER.NS","IRCTC.NS","JINDALSTEL.NS","JUBLFOOD.NS","LICHSGFIN.NS",
+                 "LTIM.NS","LUPIN.NS","MARICO.NS","MCDOWELL-N.NS","MPHASIS.NS","MRF.NS",
+                 "NAUKRI.NS","OFSS.NS","PAGEIND.NS","PETRONET.NS","PIDILITIND.NS",
+                 "PIIND.NS","PNB.NS","RECLTD.NS","SAIL.NS","SIEMENS.NS",
+                 "SRF.NS","TORNTPHARM.NS","TRENT.NS","TVSMOTOR.NS","VEDL.NS",
+                 "VOLTAS.NS","WHIRLPOOL.NS","ZOMATO.NS","NYKAA.NS","POLICYBZR.NS"]
+      },
+      "NIFTY BANK": {
+        sector: "Banking",
+        stocks: ["HDFCBANK.NS","ICICIBANK.NS","KOTAKBANK.NS","AXISBANK.NS","SBIN.NS",
+                 "INDUSINDBK.NS","BANDHANBNK.NS","IDFCFIRSTB.NS","AUBANK.NS","PNB.NS",
+                 "FEDERALBNK.NS","RBLBANK.NS"]
+      },
+      "NIFTY IT": {
+        sector: "Technology",
+        stocks: ["TCS.NS","INFY.NS","HCLTECH.NS","WIPRO.NS","TECHM.NS",
+                 "LTIM.NS","MPHASIS.NS","OFSS.NS","COFORGE.NS","PERSISTENT.NS"]
+      },
+      "NIFTY AUTO": {
+        sector: "Auto",
+        stocks: ["MARUTI.NS","TATAMOTORS.NS","BAJAJ-AUTO.NS","EICHERMOT.NS",
+                 "HEROMOTOCO.NS","M&M.NS","TVSMOTOR.NS","ASHOKLEY.NS",
+                 "BALKRISIND.NS","MOTHERSON.NS","AMARAJABAT.NS","EXIDEIND.NS"]
+      },
+      "NIFTY PHARMA": {
+        sector: "Healthcare",
+        stocks: ["SUNPHARMA.NS","DRREDDY.NS","CIPLA.NS","DIVISLAB.NS","AUROPHARMA.NS",
+                 "LUPIN.NS","TORNTPHARM.NS","ALKEM.NS","IPCALAB.NS","BIOCON.NS",
+                 "GLENMARK.NS","NATCOPHARM.NS"]
+      },
+      "NIFTY FMCG": {
+        sector: "FMCG",
+        stocks: ["HINDUNILVR.NS","ITC.NS","NESTLEIND.NS","BRITANNIA.NS","DABUR.NS",
+                 "GODREJCP.NS","MARICO.NS","COLPAL.NS","TATACONSUM.NS","EMAMILTD.NS",
+                 "VARUNBEV.NS","UBL.NS"]
+      },
+      "NIFTY METAL": {
+        sector: "Metals",
+        stocks: ["TATASTEEL.NS","JSWSTEEL.NS","HINDALCO.NS","VEDL.NS","SAIL.NS",
+                 "COALINDIA.NS","NMDC.NS","HINDCOPPER.NS","NATIONALUM.NS","WELCORP.NS"]
+      },
+      "NIFTY ENERGY": {
+        sector: "Energy",
+        stocks: ["RELIANCE.NS","ONGC.NS","BPCL.NS","POWERGRID.NS","NTPC.NS",
+                 "GAIL.NS","PETRONET.NS","IOC.NS","ADANIGREEN.NS","TATAPOWER.NS",
+                 "CESC.NS","TORNTPOWER.NS"]
+      },
+      "NIFTY REALTY": {
+        sector: "Real Estate",
+        stocks: ["DLF.NS","GODREJPROP.NS","OBEROIRLTY.NS","PHOENIXLTD.NS",
+                 "PRESTIGE.NS","LODHA.NS","BRIGADE.NS","SOBHA.NS"]
+      },
+      "NIFTY INFRA": {
+        sector: "Infrastructure",
+        stocks: ["LT.NS","ADANIPORTS.NS","CONCOR.NS","IRCTC.NS","INDUSTOWER.NS",
+                 "GMRINFRA.NS","IRB.NS","KNRCON.NS","PNBHOUSING.NS","ASHOKA.NS"]
+      },
+      "NIFTY MIDCAP 50": {
+        sector: "Mid Cap",
+        stocks: ["ABCAPITAL.NS","APOLLOTYRE.NS","ATUL.NS","AUBANK.NS","BAJAJHLDNG.NS",
+                 "BALRAMCHIN.NS","BSOFT.NS","CANFINHOME.NS","CARBORUNIV.NS","CDSL.NS",
+                 "CENTURYTEX.NS","CHAMBLFERT.NS","COFORGE.NS","CROMPTON.NS","CUB.NS",
+                 "DEEPAKNTR.NS","DIXON.NS","EDELWEISS.NS","ELGIEQUIP.NS","ENDURANCE.NS",
+                 "ENGINERSIN.NS","EQUITAS.NS","FINOLEXCAB.NS","GICRE.NS","GLORYBSF.NS",
+                 "GUJGASLTD.NS","HAPPSTMNDS.NS","HFCL.NS","IDFC.NS","INDIANB.NS",
+                 "INDIGO.NS","IIFL.NS","JKCEMENT.NS","JUBILANT.NS","KANSAINER.NS",
+                 "KPIL.NS","LALPATHLAB.NS","LAURUSLABS.NS","LICHSGFIN.NS","MANAPPURAM.NS",
+                 "MAXHEALTH.NS","MCX.NS","METROPOLIS.NS","MOTILALOFS.NS","MUTHOOTFIN.NS",
+                 "NAUKRI.NS","NAVINFLUOR.NS","NLCINDIA.NS","NOCIL.NS","PERSISTENT.NS"]
+      },
+      "NIFTY SMALLCAP 50": {
+        sector: "Small Cap",
+        stocks: ["AARTIIND.NS","AFFLE.NS","AJANTPHARM.NS","AKZOINDIA.NS","ALEMBICLTD.NS",
+                 "ALKYLAMINE.NS","AMARAJABAT.NS","AMBER.NS","ANURAS.NS","APTUS.NS",
+                 "ASALCBR.NS","BALARAMCHIN.NS","BASF.NS","BCG.NS","BEPL.NS",
+                 "BORORENEW.NS","CAMPUS.NS","CANFINHOME.NS","CCL.NS","CEATLTD.NS",
+                 "CERA.NS","CLEAN.NS","DALBHARAT.NS","DATAPATTNS.NS","DCMSHRIRAM.NS",
+                 "DHANUKA.NS","DMART.NS","EASEMYTRIP.NS","EIHOTEL.NS","ELECON.NS",
+                 "EMKAY.NS","EPIGRAL.NS","ERIS.NS","ESABINDIA.NS","ESCORTS.NS",
+                 "FINCABLES.NS","FLUOROCHEM.NS","GALAXYSURF.NS","GARFIBRES.NS","GODFRYPHLP.NS",
+                 "GRINDWELL.NS","GESHIP.NS","HARSHA.NS","HATSUN.NS","HAWKINCOOK.NS",
+                 "HEG.NS","HIKAL.NS","HINDZINC.NS","HONAUT.NS","HSCL.NS"]
+      },
+      "NIFTY FIN SERVICE": {
+        sector: "Financial Services",
+        stocks: ["HDFCBANK.NS","ICICIBANK.NS","KOTAKBANK.NS","BAJFINANCE.NS","SBIN.NS",
+                 "AXISBANK.NS","BAJAJFINSV.NS","HDFCLIFE.NS","SBILIFE.NS","ICICIGI.NS",
+                 "MUTHOOTFIN.NS","CHOLAFIN.NS","MANAPPURAM.NS","LICHSGFIN.NS","PNBHOUSING.NS"]
+      },
+      "NIFTY HEALTHCARE": {
+        sector: "Healthcare",
+        stocks: ["SUNPHARMA.NS","DRREDDY.NS","CIPLA.NS","APOLLOHOSP.NS","DIVISLAB.NS",
+                 "LUPIN.NS","TORNTPHARM.NS","MAXHEALTH.NS","FORTIS.NS","LALPATHLAB.NS",
+                 "METROPOLIS.NS","THYROCARE.NS"]
+      },
+      "NIFTY CONSUMER DUR": {
+        sector: "Consumer Durables",
+        stocks: ["TITAN.NS","HAVELLS.NS","CROMPTON.NS","DIXON.NS","AMBER.NS",
+                 "VOLTAS.NS","WHIRLPOOL.NS","BLUESTARCO.NS","SYMPHONY.NS","KAJARIACER.NS",
+                 "ORIENTBELL.NS","BAJAJCON.NS"]
+      }
+    };
+
+    /* ── Comprehensive NSE stock master (for auto-suggest) ────── */
+    var STOCK_MASTER = [
+      {sym:"RELIANCE.NS",  name:"Reliance Industries",      sector:"Energy"},
+      {sym:"TCS.NS",       name:"Tata Consultancy Services", sector:"IT"},
+      {sym:"HDFCBANK.NS",  name:"HDFC Bank",                 sector:"Banking"},
+      {sym:"INFY.NS",      name:"Infosys",                   sector:"IT"},
+      {sym:"ICICIBANK.NS", name:"ICICI Bank",                sector:"Banking"},
+      {sym:"HINDUNILVR.NS",name:"Hindustan Unilever",        sector:"FMCG"},
+      {sym:"ITC.NS",       name:"ITC Ltd",                   sector:"FMCG"},
+      {sym:"SBIN.NS",      name:"State Bank of India",       sector:"Banking"},
+      {sym:"BHARTIARTL.NS",name:"Bharti Airtel",             sector:"Telecom"},
+      {sym:"KOTAKBANK.NS", name:"Kotak Mahindra Bank",       sector:"Banking"},
+      {sym:"LT.NS",        name:"Larsen & Toubro",           sector:"Infra"},
+      {sym:"AXISBANK.NS",  name:"Axis Bank",                 sector:"Banking"},
+      {sym:"ASIANPAINT.NS",name:"Asian Paints",              sector:"Paints"},
+      {sym:"MARUTI.NS",    name:"Maruti Suzuki",             sector:"Auto"},
+      {sym:"SUNPHARMA.NS", name:"Sun Pharmaceutical",        sector:"Pharma"},
+      {sym:"TITAN.NS",     name:"Titan Company",             sector:"Consumer"},
+      {sym:"BAJFINANCE.NS",name:"Bajaj Finance",             sector:"Finance"},
+      {sym:"WIPRO.NS",     name:"Wipro Ltd",                 sector:"IT"},
+      {sym:"ONGC.NS",      name:"Oil & Natural Gas Corp",    sector:"Energy"},
+      {sym:"POWERGRID.NS", name:"Power Grid Corp",           sector:"Utilities"},
+      {sym:"NTPC.NS",      name:"NTPC Ltd",                  sector:"Utilities"},
+      {sym:"HCLTECH.NS",   name:"HCL Technologies",          sector:"IT"},
+      {sym:"NESTLEIND.NS", name:"Nestle India",              sector:"FMCG"},
+      {sym:"DIVISLAB.NS",  name:"Divi's Laboratories",       sector:"Pharma"},
+      {sym:"TECHM.NS",     name:"Tech Mahindra",             sector:"IT"},
+      {sym:"BAJAJ-AUTO.NS",name:"Bajaj Auto",                sector:"Auto"},
+      {sym:"TATAMOTORS.NS",name:"Tata Motors",               sector:"Auto"},
+      {sym:"COALINDIA.NS", name:"Coal India",                sector:"Mining"},
+      {sym:"GRASIM.NS",    name:"Grasim Industries",         sector:"Cement"},
+      {sym:"TATASTEEL.NS", name:"Tata Steel",                sector:"Metals"},
+      {sym:"JSWSTEEL.NS",  name:"JSW Steel",                 sector:"Metals"},
+      {sym:"ADANIENT.NS",  name:"Adani Enterprises",         sector:"Conglomerate"},
+      {sym:"ADANIPORTS.NS",name:"Adani Ports & SEZ",         sector:"Infra"},
+      {sym:"CIPLA.NS",     name:"Cipla",                     sector:"Pharma"},
+      {sym:"DRREDDY.NS",   name:"Dr Reddy's Laboratories",   sector:"Pharma"},
+      {sym:"INDUSINDBK.NS",name:"IndusInd Bank",             sector:"Banking"},
+      {sym:"BRITANNIA.NS", name:"Britannia Industries",      sector:"FMCG"},
+      {sym:"EICHERMOT.NS", name:"Eicher Motors",             sector:"Auto"},
+      {sym:"SBILIFE.NS",   name:"SBI Life Insurance",        sector:"Insurance"},
+      {sym:"HDFCLIFE.NS",  name:"HDFC Life Insurance",       sector:"Insurance"},
+      {sym:"BPCL.NS",      name:"Bharat Petroleum",          sector:"Energy"},
+      {sym:"HEROMOTOCO.NS",name:"Hero MotoCorp",             sector:"Auto"},
+      {sym:"APOLLOHOSP.NS",name:"Apollo Hospitals",          sector:"Healthcare"},
+      {sym:"TATACONSUM.NS",name:"Tata Consumer Products",    sector:"FMCG"},
+      {sym:"BAJAJFINSV.NS",name:"Bajaj Finserv",             sector:"Finance"},
+      {sym:"HINDALCO.NS",  name:"Hindalco Industries",       sector:"Metals"},
+      {sym:"M&M.NS",       name:"Mahindra & Mahindra",       sector:"Auto"},
+      {sym:"SHREECEM.NS",  name:"Shree Cement",              sector:"Cement"},
+      {sym:"VEDL.NS",      name:"Vedanta Ltd",               sector:"Metals"},
+      {sym:"GAIL.NS",      name:"GAIL India",                sector:"Energy"},
+      {sym:"ULTRACEMCO.NS",name:"UltraTech Cement",          sector:"Cement"},
+      {sym:"PETRONET.NS",  name:"Petronet LNG",              sector:"Energy"},
+      {sym:"IOC.NS",       name:"Indian Oil Corporation",    sector:"Energy"},
+      {sym:"DLF.NS",       name:"DLF Ltd",                   sector:"Realty"},
+      {sym:"ZOMATO.NS",    name:"Zomato",                    sector:"Technology"},
+      {sym:"NYKAA.NS",     name:"FSN E-Commerce (Nykaa)",    sector:"E-Commerce"},
+      {sym:"IRCTC.NS",     name:"Indian Railway Catering",   sector:"Travel"},
+      {sym:"SAIL.NS",      name:"Steel Authority of India",  sector:"Metals"},
+      {sym:"TATAPOWER.NS", name:"Tata Power",                sector:"Utilities"},
+      {sym:"LUPIN.NS",     name:"Lupin Ltd",                 sector:"Pharma"},
+      {sym:"TORNTPHARM.NS",name:"Torrent Pharmaceuticals",   sector:"Pharma"},
+      {sym:"AUROPHARMA.NS",name:"Aurobindo Pharma",          sector:"Pharma"},
+      {sym:"HAVELLS.NS",   name:"Havells India",             sector:"Electricals"},
+      {sym:"GODREJCP.NS",  name:"Godrej Consumer Products",  sector:"FMCG"},
+      {sym:"DABUR.NS",     name:"Dabur India",               sector:"FMCG"},
+      {sym:"MARICO.NS",    name:"Marico Ltd",                sector:"FMCG"},
+      {sym:"COLPAL.NS",    name:"Colgate-Palmolive India",   sector:"FMCG"},
+      {sym:"TVSMOTOR.NS",  name:"TVS Motor Company",         sector:"Auto"},
+      {sym:"ASHOKLEY.NS",  name:"Ashok Leyland",             sector:"Auto"},
+      {sym:"BOSCHLTD.NS",  name:"Bosch Ltd",                 sector:"Auto Ancillary"},
+      {sym:"MUTHOOTFIN.NS",name:"Muthoot Finance",           sector:"Finance"},
+      {sym:"CHOLAFIN.NS",  name:"Cholamandalam Finance",     sector:"Finance"},
+      {sym:"LICHSGFIN.NS", name:"LIC Housing Finance",       sector:"Finance"},
+      {sym:"MANAPPURAM.NS",name:"Manappuram Finance",        sector:"Finance"},
+      {sym:"BANDHANBNK.NS",name:"Bandhan Bank",              sector:"Banking"},
+      {sym:"IDFCFIRSTB.NS",name:"IDFC First Bank",           sector:"Banking"},
+      {sym:"FEDERALBNK.NS",name:"Federal Bank",              sector:"Banking"},
+      {sym:"AUBANK.NS",    name:"AU Small Finance Bank",     sector:"Banking"},
+      {sym:"PNB.NS",       name:"Punjab National Bank",      sector:"Banking"},
+      {sym:"RBLBANK.NS",   name:"RBL Bank",                  sector:"Banking"},
+      {sym:"CONCOR.NS",    name:"Container Corp of India",   sector:"Logistics"},
+      {sym:"NMDC.NS",      name:"NMDC Ltd",                  sector:"Mining"},
+      {sym:"GODREJPROP.NS",name:"Godrej Properties",         sector:"Realty"},
+      {sym:"OBEROIRLTY.NS",name:"Oberoi Realty",             sector:"Realty"},
+      {sym:"PRESTIGE.NS",  name:"Prestige Estates",          sector:"Realty"},
+      {sym:"LODHA.NS",     name:"Macrotech Developers (Lodha)",sector:"Realty"},
+      {sym:"ABCAPITAL.NS", name:"Aditya Birla Capital",      sector:"Finance"},
+      {sym:"ICICIGI.NS",   name:"ICICI Lombard General Ins", sector:"Insurance"},
+      {sym:"ICICIPRULI.NS",name:"ICICI Prudential Life Ins", sector:"Insurance"},
+      {sym:"DIXON.NS",     name:"Dixon Technologies",        sector:"Electronics"},
+      {sym:"AMBER.NS",     name:"Amber Enterprises",         sector:"Electronics"},
+      {sym:"VOLTAS.NS",    name:"Voltas Ltd",                sector:"Consumer Durables"},
+      {sym:"WHIRLPOOL.NS", name:"Whirlpool of India",        sector:"Consumer Durables"},
+      {sym:"CROMPTON.NS",  name:"Crompton Greaves Consumer", sector:"Electricals"},
+      {sym:"TITAN.NS",     name:"Titan Company",             sector:"Jewellery"},
+      {sym:"TRENT.NS",     name:"Trent Ltd (ZARA/Westside)", sector:"Retail"},
+      {sym:"JUBLFOOD.NS",  name:"Jubilant FoodWorks (Domino's)",sector:"QSR"},
+      {sym:"INDIGO.NS",    name:"IndiGo (InterGlobe Aviation)",sector:"Aviation"},
+      {sym:"NAUKRI.NS",    name:"Info Edge (Naukri.com)",    sector:"Technology"},
+      {sym:"MPHASIS.NS",   name:"Mphasis Ltd",               sector:"IT"},
+      {sym:"LTIM.NS",      name:"LTIMindtree",               sector:"IT"},
+      {sym:"COFORGE.NS",   name:"Coforge Ltd",               sector:"IT"},
+      {sym:"OFSS.NS",      name:"Oracle Financial Services", sector:"IT"},
+      {sym:"PERSISTENT.NS",name:"Persistent Systems",        sector:"IT"},
+      {sym:"KPIL.NS",      name:"Kalpataru Projects",        sector:"Infra"},
+      {sym:"IRB.NS",       name:"IRB Infrastructure",        sector:"Infra"},
+      {sym:"APOLLOTYRE.NS",name:"Apollo Tyres",              sector:"Auto Ancillary"},
+      {sym:"BALKRISIND.NS",name:"Balkrishna Industries",     sector:"Auto Ancillary"},
+      {sym:"MOTHERSON.NS", name:"Samvardhana Motherson",     sector:"Auto Ancillary"},
+      {sym:"EXIDEIND.NS",  name:"Exide Industries",          sector:"Auto Ancillary"},
+      {sym:"CEATLTD.NS",   name:"CEAT Ltd",                  sector:"Auto Ancillary"},
+      {sym:"DEEPAKNTR.NS", name:"Deepak Nitrite",            sector:"Chemicals"},
+      {sym:"NAVINFLUOR.NS",name:"Navin Fluorine International",sector:"Chemicals"},
+      {sym:"SRF.NS",       name:"SRF Ltd",                   sector:"Chemicals"},
+      {sym:"PIIND.NS",     name:"PI Industries",             sector:"Agrochemicals"},
+      {sym:"DHANUKA.NS",   name:"Dhanuka Agritech",          sector:"Agrochemicals"},
+      {sym:"MAXHEALTH.NS", name:"Max Healthcare Institute",  sector:"Healthcare"},
+      {sym:"FORTIS.NS",    name:"Fortis Healthcare",         sector:"Healthcare"},
+      {sym:"LALPATHLAB.NS",name:"Dr Lal PathLabs",           sector:"Diagnostics"},
+      {sym:"METROPOLIS.NS",name:"Metropolis Healthcare",     sector:"Diagnostics"},
+      {sym:"PIDILITIND.NS",name:"Pidilite Industries",       sector:"Specialty Chemicals"},
+      {sym:"BERGEPAINT.NS",name:"Berger Paints India",       sector:"Paints"},
+      {sym:"KANSAINER.NS", name:"Kansai Nerolac Paints",    sector:"Paints"},
+      {sym:"MCX.NS",       name:"Multi Commodity Exchange",  sector:"Exchange"},
+      {sym:"CDSL.NS",      name:"CDSL (Depository)",         sector:"Financial Services"},
+      {sym:"BSE.NS",       name:"BSE Ltd",                   sector:"Exchange"},
+      {sym:"DMART.NS",     name:"Avenue Supermarts (D-Mart)",sector:"Retail"},
+      {sym:"PAGEIND.NS",   name:"Page Industries (Jockey)",  sector:"Textiles"},
+      {sym:"MCDOWELL-N.NS",name:"United Spirits (McDowell's)",sector:"Beverages"},
+      {sym:"UBL.NS",       name:"United Breweries (Kingfisher)",sector:"Beverages"},
+      {sym:"VARUNBEV.NS",  name:"Varun Beverages (PepsiCo)", sector:"Beverages"},
+      {sym:"HINDCOPPER.NS",name:"Hindustan Copper",          sector:"Metals"},
+      {sym:"NATIONALUM.NS",name:"National Aluminium",        sector:"Metals"},
+      {sym:"RECLTD.NS",    name:"REC Ltd",                   sector:"Finance"},
+      {sym:"IRFC.NS",      name:"Indian Railway Finance Corp",sector:"Finance"},
+      {sym:"ADANIGREEN.NS",name:"Adani Green Energy",        sector:"Renewables"},
+      {sym:"ADANITRANS.NS",name:"Adani Transmission",        sector:"Utilities"},
+      {sym:"SIEMENS.NS",   name:"Siemens India",             sector:"Electricals"},
+      {sym:"ABB.NS",       name:"ABB India",                 sector:"Electricals"},
+      {sym:"BHEL.NS",      name:"Bharat Heavy Electricals",  sector:"Capital Goods"},
+      {sym:"BEL.NS",       name:"Bharat Electronics",        sector:"Defence"},
+      {sym:"HAL.NS",       name:"Hindustan Aeronautics",     sector:"Defence"},
+      {sym:"ESCORTS.NS",   name:"Escorts Kubota",            sector:"Agri Machinery"},
+      {sym:"KAJARIACER.NS",name:"Kajaria Ceramics",          sector:"Building Materials"},
+      {sym:"AFFLE.NS",     name:"Affle India",               sector:"AdTech"},
+      {sym:"POLICYBZR.NS", name:"PB Fintech (PolicyBazaar)", sector:"FinTech"},
+      {sym:"CAMPUS.NS",    name:"Campus Activewear",         sector:"Footwear"},
+      {sym:"UCOBANK.NS",   name:"UCO Bank",                  sector:"Banking"},
+      {sym:"BANKBARODA.NS",name:"Bank of Baroda",            sector:"Banking"},
+      {sym:"CANBK.NS",     name:"Canara Bank",               sector:"Banking"},
+      {sym:"UNIONBANK.NS", name:"Union Bank of India",       sector:"Banking"},
+      {sym:"INDIANB.NS",   name:"Indian Bank",               sector:"Banking"},
+      {sym:"ALKEM.NS",     name:"Alkem Laboratories",        sector:"Pharma"},
+      {sym:"IPCALAB.NS",   name:"IPCA Laboratories",         sector:"Pharma"},
+      {sym:"BIOCON.NS",    name:"Biocon Ltd",                sector:"Biopharma"},
+      {sym:"GLENMARK.NS",  name:"Glenmark Pharmaceuticals",  sector:"Pharma"},
+      {sym:"ZYDUSLIFE.NS", name:"Zydus Lifesciences",        sector:"Pharma"},
+      {sym:"ABBOTINDIA.NS",name:"Abbott India",              sector:"Pharma"},
+      {sym:"PVRINOX.NS",   name:"PVR INOX Ltd",              sector:"Entertainment"},
+      {sym:"INDIGOPNTS.NS",name:"Indigo Paints",             sector:"Paints"},
+      {sym:"GMRINFRA.NS",  name:"GMR Airports Infrastructure",sector:"Infra"},
+      {sym:"INDHOTEL.NS",  name:"Indian Hotels (Taj)",       sector:"Hospitality"},
+      {sym:"EIHOTEL.NS",   name:"EIH Ltd (Oberoi Hotels)",   sector:"Hospitality"}
+    ];
+
+    /* ── State ───────────────────────────────────────────────── */
+    var wlState = {
+      activeIndex:  null,       // selected index name
+      indexStocks:  [],         // stocks from index tab
+      customStocks: [],         // stocks from search/custom tab
+      activeTab:    "indices",  // current tab
+      activeListName: "Custom"  // display name
+    };
+
+    /* ── Saved watchlists (persisted) ────────────────────────── */
+    var WL_STORAGE_KEY = "evenflow_saved_watchlists";
+    function getSavedWatchlists() {
+      try { return JSON.parse(_store.get(WL_STORAGE_KEY)||"[]"); } catch(e){ return []; }
+    }
+    function setSavedWatchlists(list) { _store.set(WL_STORAGE_KEY, JSON.stringify(list)); }
+
+    /* ── Panel toggle ─────────────────────────────────────────── */
+    function toggleWLPanel() {
+      var panel = document.getElementById("wl-panel");
+      panel.classList.toggle("open");
+    }
+
+    /* ── Tab switching ────────────────────────────────────────── */
+    function wlTab(name, btn) {
+      document.querySelectorAll(".wl-tab").forEach(function(b){ b.classList.remove("active"); });
+      document.querySelectorAll(".wl-tab-panel").forEach(function(p){ p.classList.remove("active"); });
+      btn.classList.add("active");
+      document.getElementById("wltp-"+name).classList.add("active");
+      wlState.activeTab = name;
+      if (name==="saved") renderSavedLists();
+    }
+
+    /* ── Build index grid ─────────────────────────────────────── */
+    function buildIndexGrid() {
+      var grid = document.getElementById("index-grid");
+      grid.innerHTML = "";
+      Object.keys(NIFTY_INDICES).forEach(function(idxName) {
+        var idx  = NIFTY_INDICES[idxName];
+        var card = document.createElement("div");
+        card.className = "index-card";
+        card.dataset.idx = idxName;
+        card.innerHTML =
+          "<div class='idx-name'>"+idxName+"</div>"+
+          "<div class='idx-count'>"+idx.stocks.length+" stocks</div>"+
+          "<div class='idx-sector'>"+idx.sector+"</div>";
+        card.addEventListener("click", function(){ selectIndex(idxName, card); });
+        grid.appendChild(card);
+      });
+    }
+
+    function selectIndex(idxName, card) {
+      /* Deselect all */
+      document.querySelectorAll(".index-card").forEach(function(c){ c.classList.remove("selected"); });
+      card.classList.add("selected");
+      wlState.activeIndex  = idxName;
+      wlState.indexStocks  = NIFTY_INDICES[idxName].stocks.slice();
+      wlState.activeListName = idxName;
+      renderIndexChips();
+      document.getElementById("wl-active-label").textContent = idxName;
+    }
+
+    function renderIndexChips() {
+      var wrap = document.getElementById("idx-chips");
+      wrap.innerHTML = "";
+      if (!wlState.indexStocks.length) {
+        wrap.innerHTML = "<span class='chips-empty'>Select an index above</span>";
+        return;
+      }
+      wlState.indexStocks.forEach(function(sym) {
+        var chip = document.createElement("div");
+        chip.className = "chip";
+        chip.innerHTML =
+          "<span>"+sym.replace(".NS","")+"</span>"+
+          "<button class='chip-remove' onclick='removeIndexStock(\""+sym+"\")'>&times;</button>";
+        wrap.appendChild(chip);
+      });
+      updateWLCounts();
+    }
+
+    function removeIndexStock(sym) {
+      wlState.indexStocks = wlState.indexStocks.filter(function(s){ return s!==sym; });
+      renderIndexChips();
+    }
+
+    /* ── Auto-suggest search ──────────────────────────────────── */
+    var searchDebounce = null;
+    var suggestHighlight = -1;
+
+    function onSearchInput(val) {
+      clearTimeout(searchDebounce);
+      if (!val.trim()) { closeSuggest(); return; }
+      searchDebounce = setTimeout(function(){ showSuggestions(val.trim()); }, 120);
+    }
+
+    function onSearchKey(e) {
+      var drop = document.getElementById("suggest-drop");
+      var items = drop.querySelectorAll(".suggest-item:not(.already-added)");
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        suggestHighlight = Math.min(suggestHighlight+1, items.length-1);
+        highlightItem(items, suggestHighlight);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        suggestHighlight = Math.max(suggestHighlight-1, 0);
+        highlightItem(items, suggestHighlight);
+      } else if (e.key === "Enter") {
+        if (suggestHighlight >= 0 && items[suggestHighlight]) {
+          items[suggestHighlight].click();
+        } else if (val.trim()) {
+          /* Allow direct symbol entry (for custom .NS symbols not in master) */
+          var raw = document.getElementById("stock-search").value.trim().toUpperCase();
+          if (!raw.includes(".")) raw += ".NS";
+          addCustomStock(raw, raw, "Custom");
+          document.getElementById("stock-search").value = "";
+          closeSuggest();
+        }
+        e.preventDefault();
+      } else if (e.key === "Escape") {
+        closeSuggest();
+      }
+    }
+
+    function highlightItem(items, idx) {
+      items.forEach(function(it,i){
+        it.style.background = i===idx ? "var(--ink5)" : "";
+      });
+    }
+
+    function showSuggestions(query) {
+      var q = query.toLowerCase();
+      var results = STOCK_MASTER.filter(function(s) {
+        return s.sym.toLowerCase().includes(q) ||
+               s.name.toLowerCase().includes(q) ||
+               s.sector.toLowerCase().includes(q) ||
+               s.sym.replace(".NS","").toLowerCase().includes(q);
+      }).slice(0, 12);
+
+      var drop = document.getElementById("suggest-drop");
+      suggestHighlight = -1;
+
+      if (!results.length) {
+        drop.innerHTML = "<div class='suggest-no-results'>No matches. Press Enter to add <b>"+
+          query.toUpperCase()+(query.toUpperCase().includes(".")?"":" .NS")+"</b> directly.</div>";
+        drop.classList.add("open"); return;
+      }
+
+      /* Highlight matching chars */
+      function hl(text, q) {
+        var idx = text.toLowerCase().indexOf(q);
+        if (idx === -1) return text;
+        return text.slice(0,idx)+"<em>"+text.slice(idx,idx+q.length)+"</em>"+text.slice(idx+q.length);
+      }
+
+      drop.innerHTML = results.map(function(s) {
+        var already = wlState.customStocks.indexOf(s.sym) !== -1;
+        return "<div class='suggest-item"+(already?" already-added":"")+"' "+
+               (already?"":"onclick='pickSuggestion(\""+s.sym+"\",\""+s.name.replace(/'/g,"\\'")+"\")'")+" >"+
+          "<div>"+
+            "<div class='suggest-sym'>"+hl(s.sym.replace(".NS",""), q)+"</div>"+
+            "<div class='suggest-name'>"+hl(s.name, q)+(already?" · <span style='color:var(--green);font-size:10px'>✓ Added</span>":"")+"</div>"+
+          "</div>"+
+          "<div class='suggest-sector'>"+s.sector+"</div>"+
+        "</div>";
+      }).join("");
+
+      drop.classList.add("open");
+    }
+
+    function closeSuggest() {
+      document.getElementById("suggest-drop").classList.remove("open");
+      suggestHighlight = -1;
+    }
+
+    function pickSuggestion(sym, name) {
+      addCustomStock(sym, name, "Custom");
+      document.getElementById("stock-search").value = "";
+      closeSuggest();
+    }
+
+    function addCustomStock(sym, name, sector) {
+      if (wlState.customStocks.indexOf(sym) !== -1) return; /* already in list */
+      wlState.customStocks.push(sym);
+      renderCustomChips();
+    }
+
+    function removeCustomStock(sym) {
+      wlState.customStocks = wlState.customStocks.filter(function(s){ return s!==sym; });
+      renderCustomChips();
+    }
+
+    function clearCustom() {
+      wlState.customStocks = [];
+      renderCustomChips();
+    }
+
+    function renderCustomChips() {
+      var wrap  = document.getElementById("custom-chips");
+      var count = document.getElementById("custom-chip-count");
+      wrap.innerHTML = "";
+      count.textContent = wlState.customStocks.length+" stocks";
+      if (!wlState.customStocks.length) {
+        wrap.innerHTML = "<span class='chips-empty'>Search above to add stocks</span>";
+        updateWLCounts(); return;
+      }
+      wlState.customStocks.forEach(function(sym) {
+        var chip = document.createElement("div");
+        chip.className = "chip";
+        chip.innerHTML =
+          "<span>"+sym.replace(".NS","")+"</span>"+
+          "<button class='chip-remove' onclick='removeCustomStock(\""+sym+"\")'>&times;</button>";
+        wrap.appendChild(chip);
+      });
+      updateWLCounts();
+    }
+
+    /* ── Apply watchlist → run signals ───────────────────────── */
+    function applyWatchlist(source) {
+      var stocks = source==="index" ? wlState.indexStocks : wlState.customStocks;
+      if (!stocks.length) { showToastWL("Add some stocks first!", "warn"); return; }
+      document.getElementById("watchlist-input").value = stocks.join(",");
+      document.getElementById("wl-run-name").textContent =
+        source==="index" ? wlState.activeListName : "Custom List ("+stocks.length+" stocks)";
+      document.getElementById("wl-active-label").textContent =
+        source==="index" ? wlState.activeListName : "Custom";
+      updateWLCounts();
+      /* Close panel and fire signals */
+      document.getElementById("wl-panel").classList.remove("open");
+      _candleCache = {};
+      fetchSignals();
+    }
+
+    /* ── Save watchlist ───────────────────────────────────────── */
+    function saveCustomWatchlist() {
+      var stocks = wlState.customStocks;
+      if (!stocks.length) { showToastWL("Add stocks to save!", "warn"); return; }
+      var nameInput = document.getElementById("new-wl-name");
+      var name = (nameInput && nameInput.value.trim()) || "My Watchlist " + new Date().toLocaleDateString("en-IN");
+      var lists = getSavedWatchlists();
+      var existing = lists.findIndex(function(l){ return l.name===name; });
+      if (existing !== -1) {
+        lists[existing] = { name:name, stocks:stocks, saved: new Date().toISOString() };
+      } else {
+        lists.push({ name:name, stocks:stocks, saved: new Date().toISOString() });
+      }
+      setSavedWatchlists(lists);
+      if (nameInput) nameInput.value = "";
+      renderSavedLists();
+      showToastWL("Saved: " + name, "ok");
+      /* Also persist to user profile */
+      try {
+        var s = getSession(); if (s) {
+          var users = getUsers();
+          for (var i=0;i<users.length;i++){
+            if(users[i].id===s.id){ users[i].watchlist=stocks.join(","); break; }
+          }
+          saveUsers(users);
+          s.watchlist = stocks.join(",");
+          _store.set("evenflow_session", JSON.stringify(s));
+        }
+      } catch(e) {}
+    }
+
+    function renderSavedLists() {
+      var lists = getSavedWatchlists();
+      var el    = document.getElementById("saved-wl-list");
+      if (!lists.length) {
+        el.innerHTML = "<div style='text-align:center;padding:24px;color:var(--txt-dim);font-size:12px'>No saved watchlists yet.</div>";
+        return;
+      }
+      el.innerHTML = lists.map(function(l, i) {
+        return "<div class='saved-wl-item'>"+
+          "<div>"+
+            "<div class='saved-wl-name'>"+escHtml(l.name)+"</div>"+
+            "<div class='saved-wl-stocks'>"+l.stocks.map(function(s){return s.replace(".NS","");}).join(", ")+"</div>"+
+          "</div>"+
+          "<div class='saved-wl-actions'>"+
+            "<button class='wl-action-btn load' onclick='loadSavedWL("+i+")'>Load</button>"+
+            "<button class='wl-action-btn delete' onclick='deleteSavedWL("+i+")'>Delete</button>"+
+          "</div>"+
+        "</div>";
+      }).join("");
+    }
+
+    function loadSavedWL(idx) {
+      var lists = getSavedWatchlists();
+      if (!lists[idx]) return;
+      wlState.customStocks   = lists[idx].stocks.slice();
+      wlState.activeListName = lists[idx].name;
+      renderCustomChips();
+      document.getElementById("wl-active-label").textContent = lists[idx].name;
+      /* Switch to search tab to show chips */
+      var tabs = document.querySelectorAll(".wl-tab");
+      wlTab("search", tabs[1]);
+      showToastWL("Loaded: "+lists[idx].name, "ok");
+    }
+
+    function deleteSavedWL(idx) {
+      var lists = getSavedWatchlists();
+      lists.splice(idx, 1);
+      setSavedWatchlists(lists);
+      renderSavedLists();
+    }
+
+    /* ── Helpers ──────────────────────────────────────────────── */
+    function updateWLCounts() {
+      var active = wlState.activeTab==="index"
+        ? wlState.indexStocks.length
+        : wlState.customStocks.length;
+      var current = document.getElementById("watchlist-input").value.split(",").filter(Boolean).length;
+      document.getElementById("wl-stock-count").textContent = (current||active||0)+" stocks";
+    }
+
+    function escHtml(s) {
+      return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+    }
+
+    function showToastWL(msg, type) {
+      var t = document.createElement("div");
+      t.className = "toast";
+      if (type==="warn") { t.style.borderColor="var(--gold)"; t.style.color="var(--gold)"; }
+      t.textContent = (type==="ok"?"✓ ":"⚠ ") + msg;
+      document.body.appendChild(t);
+      setTimeout(function(){ t.remove(); }, 2500);
+    }
+
+    /* ── Init watchlist manager ───────────────────────────────── */
+    function initWatchlistManager() {
+      buildIndexGrid();
+      renderSavedLists();
+
+      /* Load session watchlist into custom chips */
+      if (session && session.watchlist) {
+        var syms = session.watchlist.split(",").map(function(s){return s.trim();}).filter(Boolean);
+        wlState.customStocks = syms;
+        renderCustomChips();
+        document.getElementById("watchlist-input").value = session.watchlist;
+        document.getElementById("wl-run-name").textContent = "Last saved watchlist";
+        updateWLCounts();
+      }
+
+      /* Close suggest on outside click */
+      document.addEventListener("click", function(e) {
+        if (!e.target.closest(".suggest-wrap")) closeSuggest();
+      });
+
+      /* Open panel by default */
+      document.getElementById("wl-panel").classList.add("open");
+    }
+
+
     /* ── Boot ───────────────────────────────────────────────────── */
     window.addEventListener("DOMContentLoaded", function() {
       /* Hide splash */
@@ -700,10 +1454,141 @@ function initNav(activePage) {
         if(splashEl){ splashEl.style.opacity="0"; setTimeout(function(){ splashEl.style.display="none"; },500); }
       },1600);
       if(refreshBtn) refreshBtn.addEventListener("click", function(){ _candleCache={}; fetchSignals(); });
+      initWatchlistManager();
       fetchSignals();
       /* Auto-refresh every 5 min */
       refreshTimer = setInterval(fetchSignals, 300000);
     });
   </script>
+
+<script>
+/* ═══════════════════════════════════════════════════════════════════
+   EVENFLOW — Matrix Rain Background Engine
+   Canvas-based falling code columns using:
+   - Katakana characters
+   - Financial symbols (₹ % ▲ ▼ numbers)
+   - Binary digits
+   - NSE ticker fragments
+   Colours: saffron → green gradient matching brand palette
+═══════════════════════════════════════════════════════════════════ */
+(function() {
+  var canvas = document.getElementById("matrix-canvas");
+  if (!canvas) return;
+  var ctx = canvas.getContext("2d");
+
+  /* ── Character sets ──────────────────────────────────────────── */
+  var KATAKANA = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン";
+  var BINARY   = "01";
+  var FINANCE  = "₹%▲▼+−×∑∞$€£¥0123456789.BUYSELHOLD";
+  var TICKERS  = "RELTCSINFY HDFC ICICI WIPRO SBIN BAJFIN TITAN NTPC ONGC";
+  var ALL_CHARS = KATAKANA + BINARY + BINARY + FINANCE + FINANCE;
+
+  function randChar() {
+    return ALL_CHARS[Math.floor(Math.random() * ALL_CHARS.length)];
+  }
+
+  /* ── Column state ────────────────────────────────────────────── */
+  var FONT_SIZE = 14;
+  var columns   = [];
+
+  function initColumns() {
+    var cols = Math.ceil(canvas.width / FONT_SIZE);
+    columns  = [];
+    for (var i = 0; i < cols; i++) {
+      columns.push({
+        y:      Math.random() * -canvas.height,   /* start above viewport */
+        speed:  1.2 + Math.random() * 3.5,        /* px per frame */
+        chars:  [],
+        len:    Math.floor(8 + Math.random() * 28),/* trail length */
+        hue:    Math.random() < 0.65 ? "green" : Math.random() < 0.5 ? "saffron" : "blue",
+        bright: Math.random() < 0.12             /* occasional bright column */
+      });
+    }
+  }
+
+  /* ── Resize handler ──────────────────────────────────────────── */
+  function resize() {
+    canvas.width  = window.innerWidth;
+    canvas.height = window.innerHeight;
+    initColumns();
+  }
+
+  window.addEventListener("resize", resize);
+  resize();
+
+  /* ── Colour helper ───────────────────────────────────────────── */
+  function headColor(col) {
+    if (col.bright) return "rgba(255,255,255,0.95)";
+    if (col.hue === "green")   return "rgba(0,230,118,0.95)";
+    if (col.hue === "saffron") return "rgba(255,170,0,0.95)";
+    return "rgba(0,176,255,0.9)";
+  }
+
+  function trailColor(col, depth, len) {
+    var alpha = Math.max(0, (1 - depth / len) * 0.75);
+    if (col.hue === "green")   return "rgba(0,200,100,"  + alpha + ")";
+    if (col.hue === "saffron") return "rgba(220,130,0,"  + alpha + ")";
+    return "rgba(0,140,220," + alpha + ")";
+  }
+
+  /* ── Main draw loop ──────────────────────────────────────────── */
+  function draw() {
+    /* Semi-transparent black wash = trail fade effect */
+    ctx.fillStyle = "rgba(4,6,15,0.18)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.font = FONT_SIZE + "px 'DM Mono', monospace";
+
+    var x = 0;
+    for (var i = 0; i < columns.length; i++) {
+      var col = columns[i];
+
+      /* Add a new char to the trail */
+      col.chars.unshift(randChar());
+      if (col.chars.length > col.len) col.chars.pop();
+
+      /* Draw each character in the trail */
+      for (var d = 0; d < col.chars.length; d++) {
+        var cy = col.y - d * FONT_SIZE;
+        if (cy < -FONT_SIZE || cy > canvas.height + FONT_SIZE) continue;
+
+        if (d === 0) {
+          /* Head — brightest */
+          ctx.fillStyle = headColor(col);
+          ctx.shadowBlur  = col.bright ? 18 : 10;
+          ctx.shadowColor = headColor(col);
+        } else {
+          ctx.fillStyle   = trailColor(col, d, col.len);
+          ctx.shadowBlur  = 0;
+          ctx.shadowColor = "transparent";
+        }
+        ctx.fillText(col.chars[d], x, cy);
+      }
+
+      /* Advance column */
+      col.y += col.speed;
+
+      /* Reset when fully off-screen bottom */
+      if (col.y - col.len * FONT_SIZE > canvas.height) {
+        col.y      = Math.random() * -200;
+        col.speed  = 1.2 + Math.random() * 3.5;
+        col.len    = Math.floor(8 + Math.random() * 28);
+        col.chars  = [];
+        col.hue    = Math.random() < 0.65 ? "green" : Math.random() < 0.5 ? "saffron" : "blue";
+        col.bright = Math.random() < 0.12;
+      }
+
+      x += FONT_SIZE;
+    }
+
+    ctx.shadowBlur  = 0;
+    ctx.shadowColor = "transparent";
+    requestAnimationFrame(draw);
+  }
+
+  draw();
+})();
+
+</script>
 </body>
 </html>

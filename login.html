@@ -261,6 +261,7 @@ function initNav(activePage) {
   </script>
 </head>
 <body class="login-page">
+<canvas id="matrix-canvas"></canvas>
 
 <div class="login-box">
   <div class="login-logo-svg">
@@ -409,6 +410,136 @@ function initNav(activePage) {
     }
   }
   document.addEventListener("keydown", function(e) { if (e.key === "Enter") handleLogin(); });
+</script>
+
+<script>
+/* ═══════════════════════════════════════════════════════════════════
+   EVENFLOW — Matrix Rain Background Engine
+   Canvas-based falling code columns using:
+   - Katakana characters
+   - Financial symbols (₹ % ▲ ▼ numbers)
+   - Binary digits
+   - NSE ticker fragments
+   Colours: saffron → green gradient matching brand palette
+═══════════════════════════════════════════════════════════════════ */
+(function() {
+  var canvas = document.getElementById("matrix-canvas");
+  if (!canvas) return;
+  var ctx = canvas.getContext("2d");
+
+  /* ── Character sets ──────────────────────────────────────────── */
+  var KATAKANA = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン";
+  var BINARY   = "01";
+  var FINANCE  = "₹%▲▼+−×∑∞$€£¥0123456789.BUYSELHOLD";
+  var TICKERS  = "RELTCSINFY HDFC ICICI WIPRO SBIN BAJFIN TITAN NTPC ONGC";
+  var ALL_CHARS = KATAKANA + BINARY + BINARY + FINANCE + FINANCE;
+
+  function randChar() {
+    return ALL_CHARS[Math.floor(Math.random() * ALL_CHARS.length)];
+  }
+
+  /* ── Column state ────────────────────────────────────────────── */
+  var FONT_SIZE = 14;
+  var columns   = [];
+
+  function initColumns() {
+    var cols = Math.ceil(canvas.width / FONT_SIZE);
+    columns  = [];
+    for (var i = 0; i < cols; i++) {
+      columns.push({
+        y:      Math.random() * -canvas.height,   /* start above viewport */
+        speed:  1.2 + Math.random() * 3.5,        /* px per frame */
+        chars:  [],
+        len:    Math.floor(8 + Math.random() * 28),/* trail length */
+        hue:    Math.random() < 0.65 ? "green" : Math.random() < 0.5 ? "saffron" : "blue",
+        bright: Math.random() < 0.12             /* occasional bright column */
+      });
+    }
+  }
+
+  /* ── Resize handler ──────────────────────────────────────────── */
+  function resize() {
+    canvas.width  = window.innerWidth;
+    canvas.height = window.innerHeight;
+    initColumns();
+  }
+
+  window.addEventListener("resize", resize);
+  resize();
+
+  /* ── Colour helper ───────────────────────────────────────────── */
+  function headColor(col) {
+    if (col.bright) return "rgba(255,255,255,0.95)";
+    if (col.hue === "green")   return "rgba(0,230,118,0.95)";
+    if (col.hue === "saffron") return "rgba(255,170,0,0.95)";
+    return "rgba(0,176,255,0.9)";
+  }
+
+  function trailColor(col, depth, len) {
+    var alpha = Math.max(0, (1 - depth / len) * 0.75);
+    if (col.hue === "green")   return "rgba(0,200,100,"  + alpha + ")";
+    if (col.hue === "saffron") return "rgba(220,130,0,"  + alpha + ")";
+    return "rgba(0,140,220," + alpha + ")";
+  }
+
+  /* ── Main draw loop ──────────────────────────────────────────── */
+  function draw() {
+    /* Semi-transparent black wash = trail fade effect */
+    ctx.fillStyle = "rgba(4,6,15,0.18)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.font = FONT_SIZE + "px 'DM Mono', monospace";
+
+    var x = 0;
+    for (var i = 0; i < columns.length; i++) {
+      var col = columns[i];
+
+      /* Add a new char to the trail */
+      col.chars.unshift(randChar());
+      if (col.chars.length > col.len) col.chars.pop();
+
+      /* Draw each character in the trail */
+      for (var d = 0; d < col.chars.length; d++) {
+        var cy = col.y - d * FONT_SIZE;
+        if (cy < -FONT_SIZE || cy > canvas.height + FONT_SIZE) continue;
+
+        if (d === 0) {
+          /* Head — brightest */
+          ctx.fillStyle = headColor(col);
+          ctx.shadowBlur  = col.bright ? 18 : 10;
+          ctx.shadowColor = headColor(col);
+        } else {
+          ctx.fillStyle   = trailColor(col, d, col.len);
+          ctx.shadowBlur  = 0;
+          ctx.shadowColor = "transparent";
+        }
+        ctx.fillText(col.chars[d], x, cy);
+      }
+
+      /* Advance column */
+      col.y += col.speed;
+
+      /* Reset when fully off-screen bottom */
+      if (col.y - col.len * FONT_SIZE > canvas.height) {
+        col.y      = Math.random() * -200;
+        col.speed  = 1.2 + Math.random() * 3.5;
+        col.len    = Math.floor(8 + Math.random() * 28);
+        col.chars  = [];
+        col.hue    = Math.random() < 0.65 ? "green" : Math.random() < 0.5 ? "saffron" : "blue";
+        col.bright = Math.random() < 0.12;
+      }
+
+      x += FONT_SIZE;
+    }
+
+    ctx.shadowBlur  = 0;
+    ctx.shadowColor = "transparent";
+    requestAnimationFrame(draw);
+  }
+
+  draw();
+})();
+
 </script>
 </body>
 </html>
