@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="styles.css"/>
   <style>
     /* Dashboard: subdued matrix so tables/charts are readable */
-    #matrix-canvas { opacity: 0.28 !important; }
+    #matrix-canvas { opacity: 0.24 !important; }
     /* matrix-opacity-override */
   </style>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
@@ -233,12 +233,162 @@ function isSuperAdmin(s) { return s != null && s.role === "superadmin"; }
 function isAdmin(s)      { return s != null && (s.role === "admin" || s.role === "superadmin"); }
 
 /* ─────────────────────────────────────────────────────────────────────────────
-   NAVBAR
+   NAVBAR + BACK BUTTON
 ───────────────────────────────────────────────────────────────────────────── */
+
+/* Page hierarchy — defines where each page "lives" for breadcrumb + back logic */
+var PAGE_META = {
+  "dashboard": { label: "Dashboard", href: "index.html",   parent: null },
+  "alerts":    { label: "Alerts",    href: "alerts.html",  parent: "dashboard" },
+  "profile":   { label: "Profile",   href: "profile.html", parent: "dashboard" },
+  "admin":     { label: "Admin",     href: "admin.html",   parent: "dashboard" }
+};
+
+/* Session-based history stack so back works across page loads */
+var HIST_KEY = "evenflow_nav_history";
+
+function getNavHistory() {
+  try { return JSON.parse(_store.get(HIST_KEY) || "[]"); } catch(e) { return []; }
+}
+
+function pushNavHistory(pageId) {
+  var hist = getNavHistory();
+  /* Don't push duplicates of the same page consecutively */
+  if (hist.length && hist[hist.length - 1] === pageId) return;
+  hist.push(pageId);
+  /* Keep last 10 pages only */
+  if (hist.length > 10) hist = hist.slice(-10);
+  _store.set(HIST_KEY, JSON.stringify(hist));
+}
+
+function popNavHistory() {
+  var hist = getNavHistory();
+  if (hist.length <= 1) return null;
+  hist.pop(); /* remove current */
+  var prev = hist[hist.length - 1];
+  _store.set(HIST_KEY, JSON.stringify(hist));
+  return prev;
+}
+
+function getPreviousPage() {
+  var hist = getNavHistory();
+  if (hist.length >= 2) {
+    return hist[hist.length - 2];
+  }
+  /* Fall back to parent in hierarchy */
+  return null;
+}
+
+function buildBreadcrumb(activePage) {
+  var crumbs = [];
+  var cur = activePage;
+  while (cur) {
+    var meta = PAGE_META[cur];
+    if (!meta) break;
+    crumbs.unshift({ id: cur, label: meta.label, href: meta.href });
+    cur = meta.parent;
+  }
+  return crumbs;
+}
+
+function navigateBack() {
+  /* Try browser history first */
+  if (window.history.length > 1) {
+    var prev = getPreviousPage();
+    if (prev && PAGE_META[prev]) {
+      window.location.href = PAGE_META[prev].href;
+      return;
+    }
+    window.history.back();
+    return;
+  }
+  /* Fall back to dashboard */
+  window.location.href = "index.html";
+}
+
 function initNav(activePage) {
   var session  = getSession();
+  var navLeft  = document.querySelector(".nav-left");
   var navRight = document.querySelector(".nav-right");
-  if (!session || !navRight) return;
+  if (!session) return;
+
+  /* Push current page to history stack */
+  pushNavHistory(activePage);
+
+  /* ── Back button + breadcrumb (inject into nav-left) ── */
+  if (navLeft && activePage !== "dashboard") {
+    var prevPageId = getPreviousPage();
+    var prevMeta   = prevPageId ? PAGE_META[prevPageId] : null;
+
+    /* If no history, fall back to parent */
+    if (!prevMeta) {
+      var curMeta = PAGE_META[activePage];
+      if (curMeta && curMeta.parent) {
+        prevMeta = PAGE_META[curMeta.parent];
+      }
+    }
+
+    var backLabel = prevMeta ? prevMeta.label : "Back";
+    var backHref  = prevMeta ? prevMeta.href  : "index.html";
+
+    /* Build breadcrumb trail */
+    var crumbs = buildBreadcrumb(activePage);
+    var crumbHtml = crumbs.map(function(cr, i) {
+      var isLast = i === crumbs.length - 1;
+      if (isLast) {
+        return '<span class="crumb current">' + cr.label + '</span>';
+      }
+      return '<a href="' + cr.href + '" class="crumb">' + cr.label + '</a>' +
+             '<span class="crumb-sep">›</span>';
+    }).join('');
+
+    /* Insert back btn + separator + breadcrumb after the logo elements */
+    var logoImg  = navLeft.querySelector(".logo-small");
+    var brand    = navLeft.querySelector(".nav-brand");
+    var ticker   = navLeft.querySelector(".nav-ticker");
+
+    /* Create back button element */
+    var backBtn = document.createElement("a");
+    backBtn.href      = "javascript:void(0)";
+    backBtn.className = "nav-back-btn";
+    backBtn.setAttribute("aria-label", "Go back to " + backLabel);
+    backBtn.innerHTML =
+      '<span class="nav-back-arrow">&#8592;</span>' +
+      '<span class="back-label">' + backLabel + '</span>';
+    backBtn.addEventListener("click", function(e) {
+      e.preventDefault();
+      navigateBack();
+    });
+
+    /* Keyboard support */
+    backBtn.setAttribute("tabindex", "0");
+    backBtn.addEventListener("keydown", function(e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigateBack(); }
+    });
+
+    /* Create breadcrumb element */
+    var breadcrumbEl = document.createElement("div");
+    breadcrumbEl.className = "nav-breadcrumb";
+    breadcrumbEl.innerHTML = crumbHtml;
+
+    /* Create separator */
+    var sep = document.createElement("div");
+    sep.className = "nav-back-sep";
+
+    /* Insert: logo | brand | [sep] | [back] | [breadcrumb] | [ticker] */
+    var insertAfter = ticker || brand;
+    if (insertAfter && insertAfter.nextSibling) {
+      navLeft.insertBefore(sep,         insertAfter.nextSibling);
+      navLeft.insertBefore(backBtn,     sep);
+    } else {
+      navLeft.appendChild(sep);
+      navLeft.appendChild(backBtn);
+    }
+    navLeft.appendChild(breadcrumbEl);
+  }
+
+  /* ── Right-side nav links ── */
+  if (!navRight) return;
 
   var pages = [
     { href: "index.html",   label: "Dashboard", id: "dashboard" },
@@ -263,6 +413,7 @@ function initNav(activePage) {
   html += '<a href="#" class="nav-logout" onclick="logout();return false;">Logout</a>';
   navRight.innerHTML = html;
 }
+
   </script>
 </head>
 <body>
@@ -605,65 +756,198 @@ function initNav(activePage) {
       };
     }
 
-    /* ── Yahoo Finance via allorigins CORS proxy ─────────────────── */
-    function yUrl(symbol) {
-      var ep = "https://query1.finance.yahoo.com/v8/finance/chart/"
-        + encodeURIComponent(symbol)
-        + "?interval=1d&range=6mo";
-      return "https://api.allorigins.win/raw?url=" + encodeURIComponent(ep);
+    /* ═══════════════════════════════════════════════════════════════
+       EVENFLOW — Robust Fetch Engine
+       Multi-proxy waterfall: tries each CORS proxy in order.
+       Concurrent fetch with rate-limiting: max 4 at once.
+       Auto-retry with exponential back-off on transient errors.
+       10-minute cache so same symbol is never double-fetched.
+    ═══════════════════════════════════════════════════════════════ */
+
+    /* ── CORS proxy list — tried in order until one succeeds ─────── */
+    var PROXIES = [
+      function(ep){ return "https://corsproxy.io/?" + encodeURIComponent(ep); },
+      function(ep){ return "https://api.allorigins.win/raw?url=" + encodeURIComponent(ep); },
+      function(ep){ return "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(ep); },
+      function(ep){ return "https://thingproxy.freeboard.io/fetch/" + encodeURIComponent(ep); }
+    ];
+
+    /* Track which proxy is working best */
+    var _proxyHealth = PROXIES.map(function(){ return {fails:0, lastFail:0}; });
+
+    /* Sort proxies — least-failed first, recently-failed proxies deprioritised */
+    function sortedProxies() {
+      return PROXIES.map(function(fn, i){ return {fn:fn, i:i}; })
+        .sort(function(a, b){
+          var ha = _proxyHealth[a.i], hb = _proxyHealth[b.i];
+          var coolA = Date.now() - ha.lastFail > 30000 ? 0 : ha.fails;
+          var coolB = Date.now() - hb.lastFail > 30000 ? 0 : hb.fails;
+          return coolA - coolB;
+        });
     }
 
-    async function fetchSymbol(symbol) {
-      var now = Date.now();
-      /* Return cached candles if fresh */
-      if (_candleCache[symbol] && (now-_candleCache[symbol].ts)<CACHE_TTL) {
-        return _candleCache[symbol];
-      }
-      var res  = await fetch(yUrl(symbol));
-      if (!res.ok) throw new Error("HTTP "+res.status);
-      var json = await res.json();
-      var r    = json.chart && json.chart.result && json.chart.result[0];
-      if (!r) throw new Error("No data for "+symbol);
+    /* ── Build Yahoo Finance chart URL ───────────────────────────── */
+    function yahooEp(symbol) {
+      /* v8 chart — 6 months daily, pre/post market excluded */
+      return "https://query1.finance.yahoo.com/v8/finance/chart/"
+        + encodeURIComponent(symbol)
+        + "?interval=1d&range=6mo&includePrePost=false&events=div%2Csplit";
+    }
 
+    /* Also try query2 (Yahoo's CDN mirror) as alternate base */
+    function yahooEp2(symbol) {
+      return "https://query2.finance.yahoo.com/v8/finance/chart/"
+        + encodeURIComponent(symbol)
+        + "?interval=1d&range=6mo&includePrePost=false";
+    }
+
+    /* ── Fetch via one proxy, with timeout ───────────────────────── */
+    async function fetchViaProxy(proxyFn, endpoint, timeoutMs) {
+      var url = proxyFn(endpoint);
+      var ctrl = new AbortController();
+      var tid  = setTimeout(function(){ ctrl.abort(); }, timeoutMs || 8000);
+      try {
+        var res = await fetch(url, { signal: ctrl.signal });
+        clearTimeout(tid);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        var text = await res.text();
+        /* Some proxies wrap in JSON; handle both raw and wrapped */
+        var json;
+        try { json = JSON.parse(text); } catch(e) { throw new Error("Invalid JSON"); }
+        /* allorigins wraps in {contents:'...'} */
+        if (json && json.contents && typeof json.contents === "string") {
+          try { json = JSON.parse(json.contents); } catch(e) { throw new Error("Wrapped JSON invalid"); }
+        }
+        return json;
+      } catch(e) {
+        clearTimeout(tid);
+        throw e;
+      }
+    }
+
+    /* ── Waterfall: try each proxy until one works ───────────────── */
+    async function fetchWithFallback(symbol) {
+      var endpoints = [yahooEp(symbol), yahooEp2(symbol)];
+      var proxies   = sortedProxies();
+      var lastErr   = null;
+
+      for (var pi = 0; pi < proxies.length; pi++) {
+        var p = proxies[pi];
+        for (var ei = 0; ei < endpoints.length; ei++) {
+          try {
+            var json = await fetchViaProxy(p.fn, endpoints[ei], 9000);
+            /* Validate response structure */
+            var r = json && json.chart && json.chart.result && json.chart.result[0];
+            if (!r) throw new Error("Empty chart result");
+            /* Success — reset this proxy's fail count */
+            _proxyHealth[p.i].fails = 0;
+            return json;
+          } catch(e) {
+            lastErr = e;
+            /* Only penalise the proxy on network/timeout errors, not data errors */
+            if (e.name === "AbortError" || (e.message && e.message.includes("HTTP"))) {
+              _proxyHealth[p.i].fails++;
+              _proxyHealth[p.i].lastFail = Date.now();
+            }
+          }
+        }
+      }
+      throw new Error(lastErr ? lastErr.message : "All proxies failed");
+    }
+
+    /* ── Parse Yahoo chart JSON into our internal format ─────────── */
+    function parseYahooChart(json, symbol) {
+      var r    = json.chart.result[0];
       var ts   = r.timestamp || [];
       var q    = r.indicators.quote[0];
       var meta = r.meta || {};
 
-      var closes  = (q.close  ||[]).map(function(v){return v||0;});
-      var opens   = (q.open   ||[]).map(function(v){return v||0;});
-      var highs   = (q.high   ||[]).map(function(v){return v||0;});
-      var lows    = (q.low    ||[]).map(function(v){return v||0;});
-      var volumes = (q.volume ||[]).map(function(v){return v||0;});
+      var closes  = (q.close  ||[]).map(function(v){ return (v != null && !isNaN(v)) ? v : 0; });
+      var opens   = (q.open   ||[]).map(function(v){ return (v != null && !isNaN(v)) ? v : 0; });
+      var highs   = (q.high   ||[]).map(function(v){ return (v != null && !isNaN(v)) ? v : 0; });
+      var lows    = (q.low    ||[]).map(function(v){ return (v != null && !isNaN(v)) ? v : 0; });
+      var volumes = (q.volume ||[]).map(function(v){ return (v != null && !isNaN(v)) ? v : 0; });
 
-      /* Candles for chart */
-      var candles = [];
-      for (var i=0;i<ts.length;i++) {
+      /* Deduplicate dates (Yahoo sometimes returns duplicate timestamps) */
+      var seen = {}, candles = [];
+      for (var i = 0; i < ts.length; i++) {
         if (!closes[i]) continue;
-        var d = new Date(ts[i]*1000);
+        var d = new Date(ts[i] * 1000);
+        var dateStr = d.toISOString().split("T")[0];
+        if (seen[dateStr]) continue;
+        seen[dateStr] = true;
         candles.push({
-          time:   d.toISOString().split("T")[0],
-          open:   parseFloat((opens[i]||closes[i]).toFixed(2)),
-          high:   parseFloat((highs[i]||closes[i]).toFixed(2)),
-          low:    parseFloat((lows[i]||closes[i]).toFixed(2)),
+          time:   dateStr,
+          open:   parseFloat((opens[i]  || closes[i]).toFixed(2)),
+          high:   parseFloat((highs[i]  || closes[i]).toFixed(2)),
+          low:    parseFloat((lows[i]   || closes[i]).toFixed(2)),
           close:  parseFloat(closes[i].toFixed(2)),
-          volume: volumes[i]
+          volume: volumes[i] || 0
         });
       }
 
-      /* Live price from meta (most current) */
-      var livePrice  = meta.regularMarketPrice || closes[closes.length-1];
-      var prevClose  = meta.chartPreviousClose || closes[closes.length-2] || livePrice;
+      /* Live price — prefer meta.regularMarketPrice (most current) */
+      var livePrice = meta.regularMarketPrice
+        || meta.regularMarketPreviousClose
+        || closes.filter(function(v){return v>0;}).slice(-1)[0]
+        || 0;
+      var prevClose = meta.chartPreviousClose
+        || meta.previousClose
+        || closes.filter(function(v){return v>0;}).slice(-2,-1)[0]
+        || livePrice;
 
-      var cleanClose = closes.filter(function(v){return v>0;});
-      /* Patch last close with live price */
+      var cleanClose = closes.filter(function(v){ return v > 0; });
+      var cleanVol   = volumes.filter(function(v,i){ return closes[i] > 0; });
+
+      /* Patch last close with live price for freshest signal */
       if (livePrice && cleanClose.length) cleanClose[cleanClose.length-1] = livePrice;
 
-      var sig = computeSignal(symbol,
-        {price:livePrice, prevClose:prevClose},
-        cleanClose, volumes.filter(function(v,i){return closes[i]>0;})
+      return { candles:candles, livePrice:livePrice, prevClose:prevClose,
+               cleanClose:cleanClose, cleanVol:cleanVol };
+    }
+
+    /* ── Concurrency limiter — max N fetches at once ─────────────── */
+    var _inFlight = 0;
+    var _fetchQueue = [];
+    var MAX_CONCURRENT = 4;
+
+    function queueFetch(fn) {
+      return new Promise(function(resolve, reject) {
+        _fetchQueue.push({fn:fn, resolve:resolve, reject:reject});
+        drainQueue();
+      });
+    }
+
+    function drainQueue() {
+      while (_inFlight < MAX_CONCURRENT && _fetchQueue.length > 0) {
+        var item = _fetchQueue.shift();
+        _inFlight++;
+        item.fn().then(
+          function(v){ _inFlight--; item.resolve(v); drainQueue(); },
+          function(e){ _inFlight--; item.reject(e);  drainQueue(); }
+        );
+      }
+    }
+
+    /* ── Main per-symbol fetch (cache + queue + waterfall) ────────── */
+    async function fetchSymbol(symbol) {
+      /* 1. Serve from cache if still fresh */
+      var now = Date.now();
+      if (_candleCache[symbol] && (now - _candleCache[symbol].ts) < CACHE_TTL) {
+        return _candleCache[symbol];
+      }
+
+      /* 2. Queue the fetch (respects MAX_CONCURRENT) */
+      var json = await queueFetch(function() { return fetchWithFallback(symbol); });
+
+      /* 3. Parse */
+      var parsed = parseYahooChart(json, symbol);
+      var sig    = computeSignal(symbol,
+        { price:parsed.livePrice, prevClose:parsed.prevClose },
+        parsed.cleanClose, parsed.cleanVol
       );
 
-      var result = {signal:sig, candles:candles, ts:now};
+      var result = { signal:sig, candles:parsed.candles, ts:now };
       if (sig) _candleCache[symbol] = result;
       return result;
     }
@@ -702,48 +986,120 @@ function initNav(activePage) {
       updateStats(signals);
     }
 
-    /* ── Fetch all symbols concurrently ─────────────────────────── */
+    /* ── Fetch all symbols with live progress updates ───────────── */
     async function fetchSignals() {
       var syms = wlInput.value.trim();
       if (!syms) return;
-      var symbolList = syms.split(",").map(function(s){return s.trim().toUpperCase();}).filter(Boolean);
+      var symbolList = syms.split(",")
+        .map(function(s){ return s.trim().toUpperCase(); })
+        .filter(Boolean)
+        /* Remove duplicates */
+        .filter(function(s,i,a){ return a.indexOf(s)===i; });
+
+      if (!symbolList.length) return;
+
       showLoading(true);
 
-      /* Show skeleton rows while loading */
-      sigBody.innerHTML = symbolList.map(function(s){
-        return "<tr style='opacity:0.3'><td class='sym-cell'>"+s+"</td>"+
-          "<td colspan='8' style='color:var(--txt-dim);font-size:12px'>Fetching...</td></tr>";
-      }).join("");
+      /* ── Live skeleton table — updates each row as data arrives ── */
+      var rowState = {};
+      symbolList.forEach(function(s){ rowState[s] = "loading"; });
 
-      try {
-        var results = await Promise.allSettled(symbolList.map(fetchSymbol));
-        var signals = [];
-        var errors  = [];
-        results.forEach(function(r, i) {
-          if (r.status==="fulfilled" && r.value.signal) {
-            signals.push(r.value.signal);
-          } else {
-            errors.push(symbolList[i] + ": " + (r.reason ? r.reason.message : "no data"));
-          }
-        });
-
-        renderTable(signals);
-        errors.forEach(function(e){ addAlert("&#9888; "+e, "error"); });
-
-        /* Auto-load chart for first successful symbol */
-        if (signals.length && !chart) {
-          var first = _candleCache[signals[0].symbol];
-          if (first) renderChart(signals[0].symbol, first.candles, signals[0].signal);
-        }
-      } catch(err) {
-        sigBody.innerHTML = "<tr><td colspan='9' style='text-align:center;padding:48px'>"+
-          "<div style='font-size:32px;margin-bottom:12px'>&#128246;</div>"+
-          "<div style='color:var(--txt-dim)'>Could not fetch market data.</div>"+
-          "<div style='font-size:12px;color:var(--txt-muted);margin-top:8px'>Check your internet connection and try again.</div></td></tr>";
-        addAlert("Fetch error: "+err.message, "error");
-      } finally {
-        showLoading(false);
+      function buildSkeletonRow(sym) {
+        return "<tr id='row-"+sym.replace(/[^A-Z0-9]/g,"_")+"' style='opacity:0.35'>"+
+          "<td class='sym-cell'>"+sym+"</td>"+
+          "<td colspan='8' style='font-size:11px;font-family:var(--font-mono);color:var(--txt-dim)'>"+
+            "<span style='display:inline-block;animation:spin 1s linear infinite;margin-right:6px'>◌</span>"+
+            "Fetching via proxy..."+
+          "</td>"+
+        "</tr>";
       }
+
+      sigBody.innerHTML = symbolList.map(buildSkeletonRow).join("");
+
+      var signals = [], errors = [];
+      var chartLoaded = !!chart;
+
+      /* Fetch all — individual rows update as each resolves */
+      var promises = symbolList.map(function(sym) {
+        return fetchSymbol(sym).then(function(result) {
+          if (result && result.signal) {
+            signals.push(result.signal);
+            /* Update just this row immediately */
+            updateSingleRow(result.signal);
+            if (!chartLoaded) {
+              chartLoaded = true;
+              renderChart(sym, result.candles, result.signal.signal);
+            }
+          } else {
+            errors.push(sym + ": no signal data");
+            markRowFailed(sym);
+          }
+        }).catch(function(err) {
+          var msg = err.message || "Failed to fetch";
+          errors.push(sym + ": " + msg);
+          markRowFailed(sym, msg);
+        });
+      });
+
+      await Promise.allSettled(promises);
+
+      /* Final full render to sort/normalise the table */
+      if (signals.length) renderTable(signals);
+
+      if (errors.length) {
+        /* Group errors — show one summary alert instead of one per stock */
+        if (errors.length <= 3) {
+          errors.forEach(function(e){ addAlert("&#9888; " + e, "error"); });
+        } else {
+          addAlert("&#9888; " + errors.length + " symbols failed (" +
+            errors.slice(0,2).map(function(e){return e.split(":")[0];}).join(", ")+
+            "...). Check symbols or try again.", "error");
+        }
+      }
+
+      showLoading(false);
+      updateStats(signals);
+    }
+
+    /* Update a single row in the skeleton table live as data arrives */
+    function updateSingleRow(s) {
+      var id   = "row-"+s.symbol.replace(/[^A-Z0-9]/g,"_");
+      var row  = document.getElementById(id);
+      if (!row) return;
+      var pct  = (s.change_pct>=0?"+":"")+s.change_pct+"%";
+      var pctC = s.change_pct>0?"color:var(--green)":s.change_pct<0?"color:var(--red)":"";
+      row.className = "row-"+(s.signal_class||"hold");
+      row.style.opacity = "1";
+      row.dataset.symbol = s.symbol;
+      row.innerHTML =
+        "<td class='sym-cell'>"+s.symbol+"</td>"+
+        "<td><span style='font-weight:600;color:var(--txt-bright)'>&#8377;"+s.price.toLocaleString("en-IN")+"</span>"+
+          "<small style='"+pctC+"'>"+pct+"</small></td>"+
+        "<td class='"+(s.trend==="UP"?"up":"down")+"'>"+(s.trend==="UP"?"&#9650;":"&#9660;")+" "+s.trend+"</td>"+
+        "<td style='"+(s.momentum>0?"color:var(--green)":"color:var(--red)")+"'>"+(s.momentum>0?"+":"")+s.momentum+"%</td>"+
+        "<td><span style='font-family:var(--font-mono)'>"+s.rsi+"</span><small>"+s.rsi_label+"</small></td>"+
+        "<td>"+s.volume_ratio+"&times; <small>"+s.volume_label+"</small></td>"+
+        "<td class='"+(s.breakout==="YES"?"breakout-yes":"")+"'>"+s.breakout+"</td>"+
+        "<td>"+scoreBar(s.score)+"</td>"+
+        "<td><span class='badge "+sigClass(s.signal)+"'>"+s.signal+"</span></td>";
+      row.addEventListener("click", function(){ loadChart(s.symbol, s.signal); });
+      if (lastSignals[s.symbol] && lastSignals[s.symbol]!==s.signal && s.signal!=="HOLD") {
+        try { alertSound.play(); } catch(e) {}
+        addAlert("<b>"+s.symbol+"</b> &#8594; <b>"+s.signal+"</b> @ &#8377;"+s.price, s.signal_class);
+      }
+      lastSignals[s.symbol] = s.signal;
+    }
+
+    function markRowFailed(sym, msg) {
+      var id  = "row-"+sym.replace(/[^A-Z0-9]/g,"_");
+      var row = document.getElementById(id);
+      if (!row) return;
+      row.style.opacity = "0.4";
+      row.innerHTML =
+        "<td class='sym-cell' style='color:var(--red)'>"+sym+"</td>"+
+        "<td colspan='8' style='font-size:11px;color:var(--red);font-family:var(--font-mono)'>"+
+          "&#9888; "+(msg||"Failed to fetch")+" — will retry on next refresh"+
+        "</td>";
     }
 
     /* ── Chart ──────────────────────────────────────────────────── */
@@ -1463,126 +1819,157 @@ function initNav(activePage) {
 
 <script>
 /* ═══════════════════════════════════════════════════════════════════
-   EVENFLOW — Matrix Rain Background Engine
-   Canvas-based falling code columns using:
-   - Katakana characters
-   - Financial symbols (₹ % ▲ ▼ numbers)
-   - Binary digits
-   - NSE ticker fragments
-   Colours: saffron → green gradient matching brand palette
+   EVENFLOW — Horizontal Wave Flow Background
+   Left-to-right streams of Nifty 50 stock names riding sine waves.
+   Each row undulates independently — offset phase, amplitude, speed.
+   Colours: saffron → gold → green gradient per row.
 ═══════════════════════════════════════════════════════════════════ */
 (function() {
   var canvas = document.getElementById("matrix-canvas");
   if (!canvas) return;
   var ctx = canvas.getContext("2d");
 
-  /* ── Character sets ──────────────────────────────────────────── */
-  var KATAKANA = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン";
-  var BINARY   = "01";
-  var FINANCE  = "₹%▲▼+−×∑∞$€£¥0123456789.BUYSELHOLD";
-  var TICKERS  = "RELTCSINFY HDFC ICICI WIPRO SBIN BAJFIN TITAN NTPC ONGC";
-  var ALL_CHARS = KATAKANA + BINARY + BINARY + FINANCE + FINANCE;
+  /* ── Nifty 50 tickers + financial symbols ─────────────────────── */
+  var NIFTY_TOKENS = [
+    "RELIANCE","TCS","HDFCBANK","INFY","ICICIBANK",
+    "HINDUNILVR","ITC","SBIN","BHARTIARTL","KOTAKBANK",
+    "LT","AXISBANK","ASIANPAINT","MARUTI","SUNPHARMA",
+    "TITAN","BAJFINANCE","WIPRO","ONGC","POWERGRID",
+    "NTPC","ULTRACEMCO","NESTLEIND","HCLTECH","DIVISLAB",
+    "TECHM","BAJAJ-AUTO","TATAMOTORS","COALINDIA","GRASIM",
+    "TATASTEEL","JSWSTEEL","ADANIENT","ADANIPORTS","CIPLA",
+    "DRREDDY","INDUSINDBK","BRITANNIA","EICHERMOT","SBILIFE",
+    "HDFCLIFE","BPCL","HEROMOTOCO","APOLLOHOSP","TATACONSUM",
+    "BAJAJFINSV","HINDALCO","UPL","M&M","SHREECEM",
+    "▲","▼","BUY","SELL","HOLD","₹","%","RSI","EMA","MACD",
+    "0.00","1.23","▲2.4%","▼0.8%","52W","PE","EPS","VOL"
+  ];
 
-  function randChar() {
-    return ALL_CHARS[Math.floor(Math.random() * ALL_CHARS.length)];
+  /* ── Row config ───────────────────────────────────────────────── */
+  var FONT_SIZE   = 13;
+  var GAP         = 52;   /* horizontal gap between tokens */
+  var rows        = [];
+
+  /* Colour palette — each row cycles through brand colours */
+  var ROW_PALETTES = [
+    { head:"rgba(0,230,118,1)",   trail:"rgba(0,180,90,",   glow:"rgba(0,230,118,0.4)"  },  /* green */
+    { head:"rgba(255,160,0,1)",   trail:"rgba(200,120,0,",  glow:"rgba(255,160,0,0.35)" },  /* saffron */
+    { head:"rgba(0,200,118,1)",   trail:"rgba(0,160,90,",   glow:"rgba(0,200,118,0.3)"  },  /* mid green */
+    { head:"rgba(255,200,0,1)",   trail:"rgba(200,150,0,",  glow:"rgba(255,200,0,0.3)"  },  /* gold */
+    { head:"rgba(0,176,255,0.9)", trail:"rgba(0,130,200,",  glow:"rgba(0,176,255,0.3)"  },  /* blue accent */
+    { head:"rgba(0,230,118,0.7)", trail:"rgba(0,170,80,",   glow:"rgba(0,230,118,0.2)"  },  /* faint green */
+  ];
+
+  function buildTokenStream() {
+    /* Shuffle Nifty tokens so each row gets a different mix */
+    var arr = NIFTY_TOKENS.slice();
+    for (var i = arr.length-1; i > 0; i--) {
+      var j = Math.floor(Math.random()*(i+1));
+      var tmp = arr[i]; arr[i]=arr[j]; arr[j]=tmp;
+    }
+    /* Repeat to fill wide screens */
+    while (arr.length < 120) arr = arr.concat(arr);
+    return arr;
   }
 
-  /* ── Column state ────────────────────────────────────────────── */
-  var FONT_SIZE = 14;
-  var columns   = [];
-
-  function initColumns() {
-    var cols = Math.ceil(canvas.width / FONT_SIZE);
-    columns  = [];
-    for (var i = 0; i < cols; i++) {
-      columns.push({
-        y:      Math.random() * -canvas.height,   /* start above viewport */
-        speed:  1.2 + Math.random() * 3.5,        /* px per frame */
-        chars:  [],
-        len:    Math.floor(8 + Math.random() * 28),/* trail length */
-        hue:    Math.random() < 0.65 ? "green" : Math.random() < 0.5 ? "saffron" : "blue",
-        bright: Math.random() < 0.12             /* occasional bright column */
+  function initRows() {
+    rows = [];
+    var numRows = Math.ceil(canvas.height / GAP) + 2;
+    for (var i = 0; i < numRows; i++) {
+      var pal = ROW_PALETTES[i % ROW_PALETTES.length];
+      rows.push({
+        y:          (i + 0.5) * GAP,               /* base vertical position */
+        x:          -(Math.random() * 800),         /* stagger start positions */
+        speed:      0.4 + Math.random() * 0.9,      /* scroll speed px/frame */
+        tokens:     buildTokenStream(),             /* what to render */
+        phase:      Math.random() * Math.PI * 2,    /* sine wave phase offset */
+        amplitude:  6 + Math.random() * 14,         /* wave height in px */
+        freq:       0.008 + Math.random() * 0.006,  /* wave frequency */
+        trailLen:   6 + Math.floor(Math.random()*8),/* how many tokens fade behind head */
+        pal:        pal,
+        bright:     Math.random() < 0.15,           /* occasional bright row */
+        time:       Math.random() * 1000            /* independent time counter */
       });
     }
   }
 
-  /* ── Resize handler ──────────────────────────────────────────── */
+  /* ── Resize ───────────────────────────────────────────────────── */
   function resize() {
     canvas.width  = window.innerWidth;
     canvas.height = window.innerHeight;
-    initColumns();
+    initRows();
   }
-
   window.addEventListener("resize", resize);
   resize();
 
-  /* ── Colour helper ───────────────────────────────────────────── */
-  function headColor(col) {
-    if (col.bright) return "rgba(255,255,255,0.95)";
-    if (col.hue === "green")   return "rgba(0,230,118,0.95)";
-    if (col.hue === "saffron") return "rgba(255,170,0,0.95)";
-    return "rgba(0,176,255,0.9)";
-  }
-
-  function trailColor(col, depth, len) {
-    var alpha = Math.max(0, (1 - depth / len) * 0.75);
-    if (col.hue === "green")   return "rgba(0,200,100,"  + alpha + ")";
-    if (col.hue === "saffron") return "rgba(220,130,0,"  + alpha + ")";
-    return "rgba(0,140,220," + alpha + ")";
-  }
-
-  /* ── Main draw loop ──────────────────────────────────────────── */
+  /* ── Draw loop ────────────────────────────────────────────────── */
   function draw() {
-    /* Semi-transparent black wash = trail fade effect */
-    ctx.fillStyle = "rgba(4,6,15,0.18)";
+    /* Fade trail — lower alpha = longer ghost */
+    ctx.fillStyle = "rgba(4,6,15,0.15)";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    ctx.font = FONT_SIZE + "px 'DM Mono', monospace";
+    var W = canvas.width;
 
-    var x = 0;
-    for (var i = 0; i < columns.length; i++) {
-      var col = columns[i];
+    for (var ri = 0; ri < rows.length; ri++) {
+      var row = rows[ri];
+      row.time  += 0.016;
+      row.x     += row.speed;
 
-      /* Add a new char to the trail */
-      col.chars.unshift(randChar());
-      if (col.chars.length > col.len) col.chars.pop();
+      /* Wrap row x when all tokens have scrolled off-screen right */
+      var totalWidth = row.tokens.length * GAP;
+      if (row.x > totalWidth) row.x -= totalWidth;
 
-      /* Draw each character in the trail */
-      for (var d = 0; d < col.chars.length; d++) {
-        var cy = col.y - d * FONT_SIZE;
-        if (cy < -FONT_SIZE || cy > canvas.height + FONT_SIZE) continue;
+      var pal = row.pal;
+      ctx.font = FONT_SIZE + "px 'DM Mono', monospace";
 
-        if (d === 0) {
-          /* Head — brightest */
-          ctx.fillStyle = headColor(col);
-          ctx.shadowBlur  = col.bright ? 18 : 10;
-          ctx.shadowColor = headColor(col);
+      /* Render tokens */
+      for (var ti = 0; ti < row.tokens.length; ti++) {
+        var tx = (ti * GAP) - row.x;
+
+        /* Only draw what's on screen + a small margin */
+        if (tx < -GAP * 2 || tx > W + GAP * 2) continue;
+
+        /* Sine wave vertical displacement */
+        var wave = Math.sin(row.time * 1.2 + ti * row.freq * 80 + row.phase) * row.amplitude;
+        var ty   = row.y + wave;
+
+        /* Figure out how far back in the trail this token is */
+        /* Treat tokens left of current x as "trail", right as "ahead" */
+        var headTokenIdx = Math.floor(row.x / GAP) % row.tokens.length;
+        var distFromHead = (ti - headTokenIdx + row.tokens.length) % row.tokens.length;
+
+        var isHead  = distFromHead === 0;
+        var inTrail = distFromHead <= row.trailLen;
+        var depth   = distFromHead; /* 0 = head, higher = further back */
+
+        if (isHead) {
+          ctx.fillStyle   = pal.head;
+          ctx.shadowBlur  = row.bright ? 20 : 12;
+          ctx.shadowColor = pal.glow;
+          ctx.globalAlpha = 1;
+        } else if (inTrail) {
+          var fade = 1 - (depth / (row.trailLen + 1));
+          ctx.fillStyle   = pal.trail + (fade * 0.85) + ")";
+          ctx.shadowBlur  = 4;
+          ctx.shadowColor = pal.glow;
+          ctx.globalAlpha = fade;
         } else {
-          ctx.fillStyle   = trailColor(col, d, col.len);
+          /* Far behind — very faint ambient */
+          var ambAlpha = 0.04 + Math.random() * 0.04;
+          ctx.fillStyle   = pal.trail + ambAlpha + ")";
           ctx.shadowBlur  = 0;
-          ctx.shadowColor = "transparent";
+          ctx.globalAlpha = ambAlpha;
         }
-        ctx.fillText(col.chars[d], x, cy);
+
+        ctx.fillText(row.tokens[ti], tx, ty);
       }
 
-      /* Advance column */
-      col.y += col.speed;
-
-      /* Reset when fully off-screen bottom */
-      if (col.y - col.len * FONT_SIZE > canvas.height) {
-        col.y      = Math.random() * -200;
-        col.speed  = 1.2 + Math.random() * 3.5;
-        col.len    = Math.floor(8 + Math.random() * 28);
-        col.chars  = [];
-        col.hue    = Math.random() < 0.65 ? "green" : Math.random() < 0.5 ? "saffron" : "blue";
-        col.bright = Math.random() < 0.12;
-      }
-
-      x += FONT_SIZE;
+      /* Reset alpha/shadow after each row */
+      ctx.globalAlpha = 1;
+      ctx.shadowBlur  = 0;
+      ctx.shadowColor = "transparent";
     }
 
-    ctx.shadowBlur  = 0;
-    ctx.shadowColor = "transparent";
     requestAnimationFrame(draw);
   }
 

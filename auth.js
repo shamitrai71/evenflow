@@ -218,12 +218,162 @@ function isSuperAdmin(s) { return s != null && s.role === "superadmin"; }
 function isAdmin(s)      { return s != null && (s.role === "admin" || s.role === "superadmin"); }
 
 /* ─────────────────────────────────────────────────────────────────────────────
-   NAVBAR
+   NAVBAR + BACK BUTTON
 ───────────────────────────────────────────────────────────────────────────── */
+
+/* Page hierarchy — defines where each page "lives" for breadcrumb + back logic */
+var PAGE_META = {
+  "dashboard": { label: "Dashboard", href: "index.html",   parent: null },
+  "alerts":    { label: "Alerts",    href: "alerts.html",  parent: "dashboard" },
+  "profile":   { label: "Profile",   href: "profile.html", parent: "dashboard" },
+  "admin":     { label: "Admin",     href: "admin.html",   parent: "dashboard" }
+};
+
+/* Session-based history stack so back works across page loads */
+var HIST_KEY = "evenflow_nav_history";
+
+function getNavHistory() {
+  try { return JSON.parse(_store.get(HIST_KEY) || "[]"); } catch(e) { return []; }
+}
+
+function pushNavHistory(pageId) {
+  var hist = getNavHistory();
+  /* Don't push duplicates of the same page consecutively */
+  if (hist.length && hist[hist.length - 1] === pageId) return;
+  hist.push(pageId);
+  /* Keep last 10 pages only */
+  if (hist.length > 10) hist = hist.slice(-10);
+  _store.set(HIST_KEY, JSON.stringify(hist));
+}
+
+function popNavHistory() {
+  var hist = getNavHistory();
+  if (hist.length <= 1) return null;
+  hist.pop(); /* remove current */
+  var prev = hist[hist.length - 1];
+  _store.set(HIST_KEY, JSON.stringify(hist));
+  return prev;
+}
+
+function getPreviousPage() {
+  var hist = getNavHistory();
+  if (hist.length >= 2) {
+    return hist[hist.length - 2];
+  }
+  /* Fall back to parent in hierarchy */
+  return null;
+}
+
+function buildBreadcrumb(activePage) {
+  var crumbs = [];
+  var cur = activePage;
+  while (cur) {
+    var meta = PAGE_META[cur];
+    if (!meta) break;
+    crumbs.unshift({ id: cur, label: meta.label, href: meta.href });
+    cur = meta.parent;
+  }
+  return crumbs;
+}
+
+function navigateBack() {
+  /* Try browser history first */
+  if (window.history.length > 1) {
+    var prev = getPreviousPage();
+    if (prev && PAGE_META[prev]) {
+      window.location.href = PAGE_META[prev].href;
+      return;
+    }
+    window.history.back();
+    return;
+  }
+  /* Fall back to dashboard */
+  window.location.href = "index.html";
+}
+
 function initNav(activePage) {
   var session  = getSession();
+  var navLeft  = document.querySelector(".nav-left");
   var navRight = document.querySelector(".nav-right");
-  if (!session || !navRight) return;
+  if (!session) return;
+
+  /* Push current page to history stack */
+  pushNavHistory(activePage);
+
+  /* ── Back button + breadcrumb (inject into nav-left) ── */
+  if (navLeft && activePage !== "dashboard") {
+    var prevPageId = getPreviousPage();
+    var prevMeta   = prevPageId ? PAGE_META[prevPageId] : null;
+
+    /* If no history, fall back to parent */
+    if (!prevMeta) {
+      var curMeta = PAGE_META[activePage];
+      if (curMeta && curMeta.parent) {
+        prevMeta = PAGE_META[curMeta.parent];
+      }
+    }
+
+    var backLabel = prevMeta ? prevMeta.label : "Back";
+    var backHref  = prevMeta ? prevMeta.href  : "index.html";
+
+    /* Build breadcrumb trail */
+    var crumbs = buildBreadcrumb(activePage);
+    var crumbHtml = crumbs.map(function(cr, i) {
+      var isLast = i === crumbs.length - 1;
+      if (isLast) {
+        return '<span class="crumb current">' + cr.label + '</span>';
+      }
+      return '<a href="' + cr.href + '" class="crumb">' + cr.label + '</a>' +
+             '<span class="crumb-sep">›</span>';
+    }).join('');
+
+    /* Insert back btn + separator + breadcrumb after the logo elements */
+    var logoImg  = navLeft.querySelector(".logo-small");
+    var brand    = navLeft.querySelector(".nav-brand");
+    var ticker   = navLeft.querySelector(".nav-ticker");
+
+    /* Create back button element */
+    var backBtn = document.createElement("a");
+    backBtn.href      = "javascript:void(0)";
+    backBtn.className = "nav-back-btn";
+    backBtn.setAttribute("aria-label", "Go back to " + backLabel);
+    backBtn.innerHTML =
+      '<span class="nav-back-arrow">&#8592;</span>' +
+      '<span class="back-label">' + backLabel + '</span>';
+    backBtn.addEventListener("click", function(e) {
+      e.preventDefault();
+      navigateBack();
+    });
+
+    /* Keyboard support */
+    backBtn.setAttribute("tabindex", "0");
+    backBtn.addEventListener("keydown", function(e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigateBack(); }
+    });
+
+    /* Create breadcrumb element */
+    var breadcrumbEl = document.createElement("div");
+    breadcrumbEl.className = "nav-breadcrumb";
+    breadcrumbEl.innerHTML = crumbHtml;
+
+    /* Create separator */
+    var sep = document.createElement("div");
+    sep.className = "nav-back-sep";
+
+    /* Insert: logo | brand | [sep] | [back] | [breadcrumb] | [ticker] */
+    var insertAfter = ticker || brand;
+    if (insertAfter && insertAfter.nextSibling) {
+      navLeft.insertBefore(sep,         insertAfter.nextSibling);
+      navLeft.insertBefore(backBtn,     sep);
+    } else {
+      navLeft.appendChild(sep);
+      navLeft.appendChild(backBtn);
+    }
+    navLeft.appendChild(breadcrumbEl);
+  }
+
+  /* ── Right-side nav links ── */
+  if (!navRight) return;
 
   var pages = [
     { href: "index.html",   label: "Dashboard", id: "dashboard" },
