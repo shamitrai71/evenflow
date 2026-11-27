@@ -11,7 +11,11 @@
     /* matrix-opacity-override */
   </style>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
-  <script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+  <script src="engine.js"></script>
+  <script src="research-store.js"></script>
+  <script src="kite-client.js"></script>
+  <script src="market-data.js"></script>
   <script>
 /**
  * evenflow — auth.js  v4
@@ -239,6 +243,7 @@ function isAdmin(s)      { return s != null && (s.role === "admin" || s.role ===
 /* Page hierarchy — defines where each page "lives" for breadcrumb + back logic */
 var PAGE_META = {
   "dashboard": { label: "Dashboard", href: "index.html",   parent: null },
+  "research":  { label: "Research",  href: "research.html", parent: "dashboard" },
   "alerts":    { label: "Alerts",    href: "alerts.html",  parent: "dashboard" },
   "profile":   { label: "Profile",   href: "profile.html", parent: "dashboard" },
   "admin":     { label: "Admin",     href: "admin.html",   parent: "dashboard" }
@@ -392,6 +397,7 @@ function initNav(activePage) {
 
   var pages = [
     { href: "index.html",   label: "Dashboard", id: "dashboard" },
+    { href: "research.html", label: "Research",  id: "research"  },
     { href: "alerts.html",  label: "Alerts",    id: "alerts"    },
     { href: "profile.html", label: "Profile",   id: "profile"   }
   ];
@@ -593,7 +599,11 @@ function initNav(activePage) {
       <div style="font-size:12px;color:var(--txt-dim);font-family:var(--font-mono)" id="wl-run-label">
         Running signals on: <span style="color:var(--saffron)" id="wl-run-name">—</span>
       </div>
-      <button id="refresh-btn" style="font-size:12px">↺ Refresh Signals</button>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span id="data-source" style="font-size:11px;font-family:var(--font-mono);color:var(--txt-dim)"></span>
+        <button id="kite-btn" class="btn" style="font-size:12px" onclick="kiteToggle()">Connect Kite</button>
+        <button id="refresh-btn" style="font-size:12px">↺ Refresh Signals</button>
+      </div>
     </div>
 
 
@@ -601,11 +611,15 @@ function initNav(activePage) {
       <thead>
         <tr>
           <th>Symbol</th><th>Price</th><th>Trend</th><th>Momentum</th>
-          <th>RSI</th><th>Volume</th><th>Breakout</th><th>Score</th><th>Signal</th>
+          <th>RSI</th><th>Volume</th><th>Breakout</th>
+          <th title="Technical score /100 (RSI, volume, momentum, A/D, EMA, breakout)">Tech</th>
+          <th title="Fundamental score /100 - add data on the Research page">Fund</th>
+          <th title="Management score /100 - from AI call analysis">Mgmt</th>
+          <th title="Weighted overall score">Overall</th><th>Rating</th>
         </tr>
       </thead>
       <tbody id="signals-body">
-        <tr><td colspan="9" style="text-align:center;padding:48px;color:var(--txt-dim)">
+        <tr><td colspan="12" style="text-align:center;padding:48px;color:var(--txt-dim)">
           <div style="font-size:28px;margin-bottom:12px">📊</div>
           Authenticating and loading signals…
         </td></tr>
@@ -648,14 +662,12 @@ function initNav(activePage) {
     }
 
     /* ════════════════════════════════════════════════════════
-       EVENFLOW — Client-side Signal Engine v2
-       Fetches real NSE/BSE data directly from Yahoo Finance
-       via allorigins CORS proxy. No Python backend required.
+       EVENFLOW — Dashboard
+       Data: Kite Connect (if connected) -> Yahoo via Netlify function -> public proxies  (market-data.js)
+       Scores: Technical / Fundamental / Management / Overall            (engine.js, research-store.js)
     ════════════════════════════════════════════════════════ */
 
     var lastSignals  = {}, chart = null, candleSeries = null, refreshTimer = null;
-    var _candleCache = {};   // symbol -> {ts, candles}
-    var CACHE_TTL    = 3 * 60 * 1000;  // 3 minutes
 
     var splashEl   = document.getElementById("splash-screen");
     var loadingEl  = document.getElementById("loading-overlay");
@@ -665,6 +677,27 @@ function initNav(activePage) {
     var alertsEl   = document.getElementById("alerts-panel");
     var alertSound = document.getElementById("alert-sound");
     var chartEl    = document.getElementById("chart-container");
+
+    /* ── Data source / Kite status ── */
+    function renderSourceUI() {
+      var on = EFKite.enabled(), has = !!EFKite.token();
+      document.getElementById("data-source").innerHTML = on
+        ? "Data: <span style='color:var(--green)'>Zerodha Kite (live)</span>"
+        : "Data: <span style='color:var(--gold)'>Yahoo Finance (delayed, unofficial)</span>";
+      document.getElementById("kite-btn").textContent = has ? (on ? "Kite: ON (click to pause)" : "Kite: paused (click to resume)") : "Connect Kite";
+    }
+    function kiteToggle() {
+      if (!EFKite.token()) {
+        EFKite.connect().catch(function(e){ addAlert("&#9888; Kite: " + e.message + " (needs Netlify deploy + KITE_API_KEY / KITE_API_SECRET)", "error"); });
+        return;
+      }
+      EFKite.setEnabled(!EFKite.enabled()); renderSourceUI(); EFData.clearCache(); fetchSignals();
+    }
+    var _kiteWarned = false;
+    function kiteExpired() {
+      renderSourceUI();
+      if (!_kiteWarned) { _kiteWarned = true; addAlert("&#9888; Kite session expired - using Yahoo. Click Connect Kite to log in again.", "error"); }
+    }
 
     function showLoading(v) { loadingEl.style.display = v ? "flex" : "none"; }
     function scoreBar(score) {
@@ -686,301 +719,53 @@ function initNav(activePage) {
       document.getElementById("stat-hold").textContent  = signals.filter(function(s){return s.signal==="HOLD";}).length;
     }
 
-    /* ── Pure-JS technical indicators ────────────────────────────── */
-    function calcEMA(arr, period) {
-      if (arr.length < period) return arr[arr.length-1];
-      var k = 2/(period+1), ema = arr.slice(0,period).reduce(function(a,b){return a+b;},0)/period;
-      for (var i=period;i<arr.length;i++) ema = arr[i]*k + ema*(1-k);
-      return ema;
+    /* Indicators, scoring and data fetching now live in engine.js / market-data.js */
+
+    /* ── Row HTML (shared by full render and live per-row updates) ── */
+    function miniScore(v, title) {
+      if (v == null) return "<span style='color:var(--txt-muted)' title='" + title + "'>&mdash;</span>";
+      var c = v>=70?"var(--green)":v<=35?"var(--red)":"var(--gold)";
+      return "<span style='font-family:var(--font-mono);font-weight:600;color:"+c+"'>"+v+"</span>";
     }
-    function calcRSI(arr, period) {
-      if (arr.length < period+1) return 50;
-      var gains=0, losses=0;
-      for (var i=1;i<=period;i++) { var d=arr[i]-arr[i-1]; if(d>0) gains+=d; else losses-=d; }
-      var ag=gains/period, al=losses/period;
-      for (var j=period+1;j<arr.length;j++) {
-        var dd=arr[j]-arr[j-1];
-        ag=(ag*(period-1)+(dd>0?dd:0))/period;
-        al=(al*(period-1)+(dd<0?-dd:0))/period;
+    function rowHtml(s) {
+      var pct  = (s.change_pct>=0?"+":"")+s.change_pct+"%";
+      var pctC = s.change_pct>0?"color:var(--green)":s.change_pct<0?"color:var(--red)":"";
+      var w = s.weights ? "Weights: " + Object.keys(s.weights).map(function(k){return k+" "+s.weights[k]+"%";}).join(", ") : "";
+      return "<td class='sym-cell'><a href='research.html?symbol="+encodeURIComponent(s.symbol)+"' class='sym-link' title='Open research' onclick='event.stopPropagation()'>"+s.symbol+"</a></td>"+
+        "<td><span style='font-weight:600;color:var(--txt-bright)'>&#8377;"+s.price.toLocaleString("en-IN")+"</span><small style='"+pctC+"'>"+pct+"</small></td>"+
+        "<td class='"+(s.trend==="UP"?"up":"down")+"'>"+(s.trend==="UP"?"&#9650;":"&#9660;")+" "+s.trend+"</td>"+
+        "<td style='"+(s.momentum>0?"color:var(--green)":"color:var(--red)")+"'>"+(s.momentum>0?"+":"")+s.momentum+"%</td>"+
+        "<td><span style='font-family:var(--font-mono)'>"+s.rsi+"</span><small>"+s.rsi_label+"</small></td>"+
+        "<td>"+s.volume_ratio+"&times; <small>"+s.volume_label+"</small></td>"+
+        "<td class='"+(s.breakout==="YES"?"breakout-yes":"")+"'>"+s.breakout+"</td>"+
+        "<td>"+miniScore(s.tech_score,"")+"</td>"+
+        "<td>"+miniScore(s.fund_score,"No fundamentals yet - add them on the Research page")+"</td>"+
+        "<td>"+miniScore(s.mgmt_score,"No call analysis yet - add one on the Research page")+"</td>"+
+        "<td title='"+w+"'>"+scoreBar(s.overall)+"</td>"+
+        "<td><span class='badge "+sigClass(s.signal)+"'>"+s.signal+"</span></td>";
+    }
+    function fireSignalAlert(s) {
+      if (lastSignals[s.symbol] && lastSignals[s.symbol]!==s.signal && s.signal!=="HOLD") {
+        try { alertSound.play(); } catch(e) {}
+        addAlert("<b>"+s.symbol+"</b> &#8594; <b>"+s.signal+"</b> @ &#8377;"+s.price, s.signal_class);
       }
-      if (al===0) return 100;
-      return Math.round(100-(100/(1+ag/al)));
-    }
-    function calcROC(arr, period) {
-      if (arr.length<=period) return 0;
-      var prev=arr[arr.length-1-period];
-      return prev ? parseFloat(((arr[arr.length-1]-prev)/prev*100).toFixed(2)) : 0;
+      lastSignals[s.symbol] = s.signal;
     }
 
-    /* ── Build signal from OHLCV arrays ──────────────────────────── */
-    function computeSignal(symbol, meta, closes, volumes) {
-      var n = closes.length;
-      if (n < 20) return null;
-      var price     = parseFloat((meta.price || closes[n-1]).toFixed(2));
-      var prevClose = parseFloat((meta.prevClose || closes[n-2] || price).toFixed(2));
-      var changePct = parseFloat(((price-prevClose)/prevClose*100).toFixed(2));
-
-      var ema20 = calcEMA(closes, 20);
-      var ema50 = calcEMA(closes, Math.min(50,n-1));
-      var trend = ema20 > ema50 ? "UP" : "DOWN";
-      var tScore = trend==="UP" ? 30 : 0;
-
-      var momentum = calcROC(closes, 10);
-      var mScore   = momentum > 0 ? 20 : 0;
-
-      var rsi      = calcRSI(closes, 14);
-      var rsiLabel = rsi>=70?"OVERBOUGHT":rsi<=30?"OVERSOLD":"HEALTHY";
-      var rScore   = (rsi>40&&rsi<70)?20:5;
-
-      var recentV  = volumes.slice(-20).filter(function(v){return v>0;});
-      var avgV     = recentV.length ? recentV.reduce(function(a,b){return a+b;},0)/recentV.length : 1;
-      var volRatio = parseFloat((volumes[n-1]/avgV).toFixed(2));
-      var volLabel = volRatio>=2?"SURGE":volRatio>=1.5?"HIGH":"NORMAL";
-      var vScore   = volRatio>=2?15:volRatio>=1.5?10:0;
-
-      var high52   = Math.max.apply(null, closes.slice(-Math.min(252,n)));
-      var pctHigh  = parseFloat(((price/high52-1)*100).toFixed(2));
-      var breakout = pctHigh>=-2?"YES":"NO";
-      var bScore   = breakout==="YES"?15:0;
-
-      var score = tScore+mScore+rScore+vScore+bScore;
-      var sig   = score>=70?"BUY":score<=30?"SELL":"HOLD";
-      var cls   = sig==="BUY"?"buy":sig==="SELL"?"sell":"hold";
-
-      return {
-        symbol:symbol, price:price, prev_close:prevClose,
-        change_pct:changePct, trend:trend, momentum:momentum,
-        rsi:rsi, rsi_label:rsiLabel, volume_ratio:volRatio,
-        volume_label:volLabel, breakout:breakout,
-        pct_from_52w_high:pctHigh, score:score, signal:sig, signal_class:cls
-      };
-    }
-
-    /* ═══════════════════════════════════════════════════════════════
-       EVENFLOW — Robust Fetch Engine
-       Multi-proxy waterfall: tries each CORS proxy in order.
-       Concurrent fetch with rate-limiting: max 4 at once.
-       Auto-retry with exponential back-off on transient errors.
-       10-minute cache so same symbol is never double-fetched.
-    ═══════════════════════════════════════════════════════════════ */
-
-    /* ── CORS proxy list — tried in order until one succeeds ─────── */
-    var PROXIES = [
-      function(ep){ return "https://corsproxy.io/?" + encodeURIComponent(ep); },
-      function(ep){ return "https://api.allorigins.win/raw?url=" + encodeURIComponent(ep); },
-      function(ep){ return "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(ep); },
-      function(ep){ return "https://thingproxy.freeboard.io/fetch/" + encodeURIComponent(ep); }
-    ];
-
-    /* Track which proxy is working best */
-    var _proxyHealth = PROXIES.map(function(){ return {fails:0, lastFail:0}; });
-
-    /* Sort proxies — least-failed first, recently-failed proxies deprioritised */
-    function sortedProxies() {
-      return PROXIES.map(function(fn, i){ return {fn:fn, i:i}; })
-        .sort(function(a, b){
-          var ha = _proxyHealth[a.i], hb = _proxyHealth[b.i];
-          var coolA = Date.now() - ha.lastFail > 30000 ? 0 : ha.fails;
-          var coolB = Date.now() - hb.lastFail > 30000 ? 0 : hb.fails;
-          return coolA - coolB;
-        });
-    }
-
-    /* ── Build Yahoo Finance chart URL ───────────────────────────── */
-    function yahooEp(symbol) {
-      /* v8 chart — 6 months daily, pre/post market excluded */
-      return "https://query1.finance.yahoo.com/v8/finance/chart/"
-        + encodeURIComponent(symbol)
-        + "?interval=1d&range=6mo&includePrePost=false&events=div%2Csplit";
-    }
-
-    /* Also try query2 (Yahoo's CDN mirror) as alternate base */
-    function yahooEp2(symbol) {
-      return "https://query2.finance.yahoo.com/v8/finance/chart/"
-        + encodeURIComponent(symbol)
-        + "?interval=1d&range=6mo&includePrePost=false";
-    }
-
-    /* ── Fetch via one proxy, with timeout ───────────────────────── */
-    async function fetchViaProxy(proxyFn, endpoint, timeoutMs) {
-      var url = proxyFn(endpoint);
-      var ctrl = new AbortController();
-      var tid  = setTimeout(function(){ ctrl.abort(); }, timeoutMs || 8000);
-      try {
-        var res = await fetch(url, { signal: ctrl.signal });
-        clearTimeout(tid);
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        var text = await res.text();
-        /* Some proxies wrap in JSON; handle both raw and wrapped */
-        var json;
-        try { json = JSON.parse(text); } catch(e) { throw new Error("Invalid JSON"); }
-        /* allorigins wraps in {contents:'...'} */
-        if (json && json.contents && typeof json.contents === "string") {
-          try { json = JSON.parse(json.contents); } catch(e) { throw new Error("Wrapped JSON invalid"); }
-        }
-        return json;
-      } catch(e) {
-        clearTimeout(tid);
-        throw e;
-      }
-    }
-
-    /* ── Waterfall: try each proxy until one works ───────────────── */
-    async function fetchWithFallback(symbol) {
-      var endpoints = [yahooEp(symbol), yahooEp2(symbol)];
-      var proxies   = sortedProxies();
-      var lastErr   = null;
-
-      for (var pi = 0; pi < proxies.length; pi++) {
-        var p = proxies[pi];
-        for (var ei = 0; ei < endpoints.length; ei++) {
-          try {
-            var json = await fetchViaProxy(p.fn, endpoints[ei], 9000);
-            /* Validate response structure */
-            var r = json && json.chart && json.chart.result && json.chart.result[0];
-            if (!r) throw new Error("Empty chart result");
-            /* Success — reset this proxy's fail count */
-            _proxyHealth[p.i].fails = 0;
-            return json;
-          } catch(e) {
-            lastErr = e;
-            /* Only penalise the proxy on network/timeout errors, not data errors */
-            if (e.name === "AbortError" || (e.message && e.message.includes("HTTP"))) {
-              _proxyHealth[p.i].fails++;
-              _proxyHealth[p.i].lastFail = Date.now();
-            }
-          }
-        }
-      }
-      throw new Error(lastErr ? lastErr.message : "All proxies failed");
-    }
-
-    /* ── Parse Yahoo chart JSON into our internal format ─────────── */
-    function parseYahooChart(json, symbol) {
-      var r    = json.chart.result[0];
-      var ts   = r.timestamp || [];
-      var q    = r.indicators.quote[0];
-      var meta = r.meta || {};
-
-      var closes  = (q.close  ||[]).map(function(v){ return (v != null && !isNaN(v)) ? v : 0; });
-      var opens   = (q.open   ||[]).map(function(v){ return (v != null && !isNaN(v)) ? v : 0; });
-      var highs   = (q.high   ||[]).map(function(v){ return (v != null && !isNaN(v)) ? v : 0; });
-      var lows    = (q.low    ||[]).map(function(v){ return (v != null && !isNaN(v)) ? v : 0; });
-      var volumes = (q.volume ||[]).map(function(v){ return (v != null && !isNaN(v)) ? v : 0; });
-
-      /* Deduplicate dates (Yahoo sometimes returns duplicate timestamps) */
-      var seen = {}, candles = [];
-      for (var i = 0; i < ts.length; i++) {
-        if (!closes[i]) continue;
-        var d = new Date(ts[i] * 1000);
-        var dateStr = d.toISOString().split("T")[0];
-        if (seen[dateStr]) continue;
-        seen[dateStr] = true;
-        candles.push({
-          time:   dateStr,
-          open:   parseFloat((opens[i]  || closes[i]).toFixed(2)),
-          high:   parseFloat((highs[i]  || closes[i]).toFixed(2)),
-          low:    parseFloat((lows[i]   || closes[i]).toFixed(2)),
-          close:  parseFloat(closes[i].toFixed(2)),
-          volume: volumes[i] || 0
-        });
-      }
-
-      /* Live price — prefer meta.regularMarketPrice (most current) */
-      var livePrice = meta.regularMarketPrice
-        || meta.regularMarketPreviousClose
-        || closes.filter(function(v){return v>0;}).slice(-1)[0]
-        || 0;
-      var prevClose = meta.chartPreviousClose
-        || meta.previousClose
-        || closes.filter(function(v){return v>0;}).slice(-2,-1)[0]
-        || livePrice;
-
-      var cleanClose = closes.filter(function(v){ return v > 0; });
-      var cleanVol   = volumes.filter(function(v,i){ return closes[i] > 0; });
-
-      /* Patch last close with live price for freshest signal */
-      if (livePrice && cleanClose.length) cleanClose[cleanClose.length-1] = livePrice;
-
-      return { candles:candles, livePrice:livePrice, prevClose:prevClose,
-               cleanClose:cleanClose, cleanVol:cleanVol };
-    }
-
-    /* ── Concurrency limiter — max N fetches at once ─────────────── */
-    var _inFlight = 0;
-    var _fetchQueue = [];
-    var MAX_CONCURRENT = 4;
-
-    function queueFetch(fn) {
-      return new Promise(function(resolve, reject) {
-        _fetchQueue.push({fn:fn, resolve:resolve, reject:reject});
-        drainQueue();
-      });
-    }
-
-    function drainQueue() {
-      while (_inFlight < MAX_CONCURRENT && _fetchQueue.length > 0) {
-        var item = _fetchQueue.shift();
-        _inFlight++;
-        item.fn().then(
-          function(v){ _inFlight--; item.resolve(v); drainQueue(); },
-          function(e){ _inFlight--; item.reject(e);  drainQueue(); }
-        );
-      }
-    }
-
-    /* ── Main per-symbol fetch (cache + queue + waterfall) ────────── */
-    async function fetchSymbol(symbol) {
-      /* 1. Serve from cache if still fresh */
-      var now = Date.now();
-      if (_candleCache[symbol] && (now - _candleCache[symbol].ts) < CACHE_TTL) {
-        return _candleCache[symbol];
-      }
-
-      /* 2. Queue the fetch (respects MAX_CONCURRENT) */
-      var json = await queueFetch(function() { return fetchWithFallback(symbol); });
-
-      /* 3. Parse */
-      var parsed = parseYahooChart(json, symbol);
-      var sig    = computeSignal(symbol,
-        { price:parsed.livePrice, prevClose:parsed.prevClose },
-        parsed.cleanClose, parsed.cleanVol
-      );
-
-      var result = { signal:sig, candles:parsed.candles, ts:now };
-      if (sig) _candleCache[symbol] = result;
-      return result;
-    }
-
-    /* ── Render signals table ───────────────────────────────────── */
+    /* ── Render signals table (sorted by overall score) ─────────── */
     function renderTable(signals) {
       sigBody.innerHTML = "";
       if (!signals.length) {
-        sigBody.innerHTML = "<tr><td colspan='9' style='text-align:center;padding:48px;color:var(--txt-dim)'>No signal data returned. Check your watchlist symbols.</td></tr>";
+        sigBody.innerHTML = "<tr><td colspan='12' style='text-align:center;padding:48px;color:var(--txt-dim)'>No signal data returned. Check your watchlist symbols.</td></tr>";
         return;
       }
-      signals.forEach(function(s) {
-        var pct  = (s.change_pct>=0?"+":"")+s.change_pct+"%";
-        var pctC = s.change_pct>0?"color:var(--green)":s.change_pct<0?"color:var(--red)":"";
-        var row  = document.createElement("tr");
+      signals.slice().sort(function(a,b){ return b.overall - a.overall; }).forEach(function(s) {
+        var row = document.createElement("tr");
         row.className    = "row-"+(s.signal_class||"hold");
         row.dataset.symbol = s.symbol;
-        row.innerHTML =
-          "<td class='sym-cell'>"+s.symbol+"</td>"+
-          "<td><span style='font-weight:600;color:var(--txt-bright)'>&#8377;"+s.price.toLocaleString("en-IN")+"</span><small style='"+pctC+"'>"+pct+"</small></td>"+
-          "<td class='"+(s.trend==="UP"?"up":"down")+"'>"+(s.trend==="UP"?"&#9650;":"&#9660;")+" "+s.trend+"</td>"+
-          "<td style='"+(s.momentum>0?"color:var(--green)":"color:var(--red)")+"'>"+(s.momentum>0?"+":"")+s.momentum+"%</td>"+
-          "<td><span style='font-family:var(--font-mono)'>"+s.rsi+"</span><small>"+s.rsi_label+"</small></td>"+
-          "<td>"+s.volume_ratio+"&times; <small>"+s.volume_label+"</small></td>"+
-          "<td class='"+(s.breakout==="YES"?"breakout-yes":"")+"'>"+s.breakout+"</td>"+
-          "<td>"+scoreBar(s.score)+"</td>"+
-          "<td><span class='badge "+sigClass(s.signal)+"'>"+s.signal+"</span></td>";
+        row.innerHTML = rowHtml(s);
         row.addEventListener("click", function(){ loadChart(s.symbol, s.signal); });
-        if (lastSignals[s.symbol] && lastSignals[s.symbol]!==s.signal && s.signal!=="HOLD") {
-          try { alertSound.play(); } catch(e) {}
-          addAlert("<b>"+s.symbol+"</b> &#8594; <b>"+s.signal+"</b> @ &#8377;"+s.price, s.signal_class);
-        }
-        lastSignals[s.symbol] = s.signal;
+        fireSignalAlert(s);
         sigBody.appendChild(row);
       });
       updateStats(signals);
@@ -1007,9 +792,9 @@ function initNav(activePage) {
       function buildSkeletonRow(sym) {
         return "<tr id='row-"+sym.replace(/[^A-Z0-9]/g,"_")+"' style='opacity:0.35'>"+
           "<td class='sym-cell'>"+sym+"</td>"+
-          "<td colspan='8' style='font-size:11px;font-family:var(--font-mono);color:var(--txt-dim)'>"+
+          "<td colspan='11' style='font-size:11px;font-family:var(--font-mono);color:var(--txt-dim)'>"+
             "<span style='display:inline-block;animation:spin 1s linear infinite;margin-right:6px'>◌</span>"+
-            "Fetching via proxy..."+
+            "Fetching market data..."+
           "</td>"+
         "</tr>";
       }
@@ -1021,7 +806,7 @@ function initNav(activePage) {
 
       /* Fetch all — individual rows update as each resolves */
       var promises = symbolList.map(function(sym) {
-        return fetchSymbol(sym).then(function(result) {
+        return EFData.fetchSymbol(sym, {onKiteExpired: kiteExpired}).then(function(result) {
           if (result && result.signal) {
             signals.push(result.signal);
             /* Update just this row immediately */
@@ -1066,28 +851,12 @@ function initNav(activePage) {
       var id   = "row-"+s.symbol.replace(/[^A-Z0-9]/g,"_");
       var row  = document.getElementById(id);
       if (!row) return;
-      var pct  = (s.change_pct>=0?"+":"")+s.change_pct+"%";
-      var pctC = s.change_pct>0?"color:var(--green)":s.change_pct<0?"color:var(--red)":"";
       row.className = "row-"+(s.signal_class||"hold");
       row.style.opacity = "1";
       row.dataset.symbol = s.symbol;
-      row.innerHTML =
-        "<td class='sym-cell'>"+s.symbol+"</td>"+
-        "<td><span style='font-weight:600;color:var(--txt-bright)'>&#8377;"+s.price.toLocaleString("en-IN")+"</span>"+
-          "<small style='"+pctC+"'>"+pct+"</small></td>"+
-        "<td class='"+(s.trend==="UP"?"up":"down")+"'>"+(s.trend==="UP"?"&#9650;":"&#9660;")+" "+s.trend+"</td>"+
-        "<td style='"+(s.momentum>0?"color:var(--green)":"color:var(--red)")+"'>"+(s.momentum>0?"+":"")+s.momentum+"%</td>"+
-        "<td><span style='font-family:var(--font-mono)'>"+s.rsi+"</span><small>"+s.rsi_label+"</small></td>"+
-        "<td>"+s.volume_ratio+"&times; <small>"+s.volume_label+"</small></td>"+
-        "<td class='"+(s.breakout==="YES"?"breakout-yes":"")+"'>"+s.breakout+"</td>"+
-        "<td>"+scoreBar(s.score)+"</td>"+
-        "<td><span class='badge "+sigClass(s.signal)+"'>"+s.signal+"</span></td>";
+      row.innerHTML = rowHtml(s);
       row.addEventListener("click", function(){ loadChart(s.symbol, s.signal); });
-      if (lastSignals[s.symbol] && lastSignals[s.symbol]!==s.signal && s.signal!=="HOLD") {
-        try { alertSound.play(); } catch(e) {}
-        addAlert("<b>"+s.symbol+"</b> &#8594; <b>"+s.signal+"</b> @ &#8377;"+s.price, s.signal_class);
-      }
-      lastSignals[s.symbol] = s.signal;
+      fireSignalAlert(s);
     }
 
     function markRowFailed(sym, msg) {
@@ -1097,7 +866,7 @@ function initNav(activePage) {
       row.style.opacity = "0.4";
       row.innerHTML =
         "<td class='sym-cell' style='color:var(--red)'>"+sym+"</td>"+
-        "<td colspan='8' style='font-size:11px;color:var(--red);font-family:var(--font-mono)'>"+
+        "<td colspan='11' style='font-size:11px;color:var(--red);font-family:var(--font-mono)'>"+
           "&#9888; "+(msg||"Failed to fetch")+" — will retry on next refresh"+
         "</td>";
     }
@@ -1140,18 +909,14 @@ function initNav(activePage) {
       var signalBadge = signalHint
         ? " <span class='badge "+sigClass(signalHint)+"' style='font-size:11px;margin-left:8px'>"+signalHint+"</span>"
         : "";
-      t.innerHTML = symbol + " &nbsp;&#8212;&nbsp; 6-Month Daily" + signalBadge;
+      t.innerHTML = symbol + " &nbsp;&#8212;&nbsp; 1-Year Daily" + signalBadge + " <a href='research.html?symbol="+encodeURIComponent(symbol)+"' style='font-size:11px;margin-left:12px;color:var(--saffron)'>Open research &rarr;</a>";
     }
 
     async function loadChart(symbol, signalHint) {
-      /* Use cache if available, else fetch */
-      var cached = _candleCache[symbol];
-      if (cached && cached.candles.length) {
-        renderChart(symbol, cached.candles, signalHint);
-        return;
-      }
+      var cached = EFData.cached(symbol);
+      if (cached && cached.candles.length) { renderChart(symbol, cached.candles, signalHint); return; }
       try {
-        var result = await fetchSymbol(symbol);
+        var result = await EFData.fetchSymbol(symbol);
         if (result.candles.length) renderChart(symbol, result.candles, signalHint||"");
       } catch(e) {
         addAlert("Chart error for "+symbol+": "+e.message, "error");
@@ -1680,7 +1445,7 @@ function initNav(activePage) {
       updateWLCounts();
       /* Close panel and fire signals */
       document.getElementById("wl-panel").classList.remove("open");
-      _candleCache = {};
+      EFData.clearCache();
       fetchSignals();
     }
 
@@ -1809,8 +1574,9 @@ function initNav(activePage) {
       setTimeout(function(){
         if(splashEl){ splashEl.style.opacity="0"; setTimeout(function(){ splashEl.style.display="none"; },500); }
       },1600);
-      if(refreshBtn) refreshBtn.addEventListener("click", function(){ _candleCache={}; fetchSignals(); });
+      if(refreshBtn) refreshBtn.addEventListener("click", function(){ EFData.clearCache(); fetchSignals(); });
       initWatchlistManager();
+      renderSourceUI();
       fetchSignals();
       /* Auto-refresh every 5 min */
       refreshTimer = setInterval(fetchSignals, 300000);

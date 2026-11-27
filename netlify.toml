@@ -2,6 +2,11 @@
 
 [build]
   publish = "."
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+  included_files = ["callprompt.js"]
 
 # Root "/" loads the splash screen first, which redirects to login
 [[redirects]]
@@ -27,6 +32,11 @@
 [[redirects]]
   from   = "/profile"
   to     = "/profile.html"
+  status = 200
+
+[[redirects]]
+  from   = "/research"
+  to     = "/research.html"
   status = 200
 
 [[redirects]]

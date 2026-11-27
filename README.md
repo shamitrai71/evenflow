@@ -24,13 +24,34 @@
 ├── alerts.html      ← Alert channel configuration
 ├── styles.css       ← Global stylesheet (all pages)
 ├── netlify.toml     ← Netlify deploy config
-├── auth.js          ← Auth reference (already inlined in all pages)
+├── research.html    ← Per-stock research (fundamentals, AI call analysis, scores)
+├── engine.js, callprompt.js, research-store.js, market-data.js, kite-client.js, kite-callback.html
+├── netlify/functions/ ← analyze-call, kite, yahoo
+├── auth.js          ← Auth (inlined in older pages, loaded by research.html)
 └── assets/
     ├── logo.png     ← Add your logo here
     └── favicon.png  ← Add your favicon here
 ```
 
-## Backend (Python FastAPI)
+## What's new (v5)
+
+- **Scoring engine** (`engine.js`): Technical 6 factors x 10 (RSI, volume, momentum, A/D, EMA structure, breakout), Fundamental 40 pts (ROE, ROCE, debt, sales, profit, promoter), Management score from AI call analysis, and an Overall score (Tech 45 / Fund 30 / Mgmt 25, re-weighted to 60/40 when no call analysis exists). BUY >= 70, SELL <= 35.
+- **Research page** (`research.html?symbol=INFY`): factor breakdowns, MACD/ADX/Supertrend/ATR/OBV, fundamentals entry + CSV import, transcript upload (PDF/MD/TXT) and AI call analysis (summary, management score, risks, opportunities, Q&A, guidance change vs previous quarter, bull/bear, stickiness vs moat, 3-year view). Results are stored as JSON and reused.
+- **Dashboard**: Tech / Fund / Mgmt / Overall columns, sorted by overall score, symbols link to Research.
+- **Data layer** (`market-data.js`): Kite Connect -> Yahoo via Netlify function -> public CORS proxies.
+
+### Netlify environment variables
+| Variable | Purpose |
+|---|---|
+| `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` | AI call analysis (`EVENFLOW_LLM_MODEL` optional) |
+| `EVENFLOW_ACCESS_KEY` | optional shared secret for the AI function |
+| `KITE_API_KEY`, `KITE_API_SECRET` | Zerodha Kite Connect |
+
+Kite: in the Kite developer console set the **redirect URL** to `https://<your-site>/kite-callback.html`, then click **Connect Kite** on the dashboard once each trading day (tokens expire ~6 AM IST). The Kite function was written to the v3 docs and has not been run against a live account - test it first.
+
+Without those variables everything still works: Yahoo data, manual fundamentals, and the "copy prompt / paste JSON" route for call analysis.
+
+## Backend (legacy FastAPI, optional)
 
 The dashboard connects to a FastAPI backend for live signals.
 Deploy it separately on Railway/Render, then set the URL via:

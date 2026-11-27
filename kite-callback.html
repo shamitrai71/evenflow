@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Kite login — evenflow</title><link rel="stylesheet" href="styles.css"/></head>
+<body style="display:flex;align-items:center;justify-content:center;min-height:100vh">
+<div class="card" style="max-width:420px;text-align:center">
+  <h3 id="t">CONNECTING TO KITE…</h3>
+  <p id="m" style="color:var(--txt-dim);font-size:13px;margin-top:10px">Exchanging your login for today's access token.</p>
+</div>
+<script src="kite-client.js"></script>
+<script>
+  var q = new URLSearchParams(location.search), rt = q.get("request_token");
+  function done(ok, msg) {
+    document.getElementById("t").textContent = ok ? "KITE CONNECTED" : "KITE LOGIN FAILED";
+    document.getElementById("m").textContent = msg;
+    if (ok) setTimeout(function () { location.href = "index.html"; }, 1200);
+  }
+  if (q.get("status") !== "success" || !rt) done(false, "Kite did not return a request token. Try Connect again from the dashboard.");
+  else EFKite.completeLogin(rt).then(function () { done(true, "Live NSE data is now active until about 6 AM IST tomorrow."); })
+       .catch(function (e) { done(false, e.message); });
+</script></body></html>

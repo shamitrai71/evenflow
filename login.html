@@ -233,6 +233,7 @@ function isAdmin(s)      { return s != null && (s.role === "admin" || s.role ===
 /* Page hierarchy — defines where each page "lives" for breadcrumb + back logic */
 var PAGE_META = {
   "dashboard": { label: "Dashboard", href: "index.html",   parent: null },
+  "research":  { label: "Research",  href: "research.html", parent: "dashboard" },
   "alerts":    { label: "Alerts",    href: "alerts.html",  parent: "dashboard" },
   "profile":   { label: "Profile",   href: "profile.html", parent: "dashboard" },
   "admin":     { label: "Admin",     href: "admin.html",   parent: "dashboard" }
@@ -386,6 +387,7 @@ function initNav(activePage) {
 
   var pages = [
     { href: "index.html",   label: "Dashboard", id: "dashboard" },
+    { href: "research.html", label: "Research",  id: "research"  },
     { href: "alerts.html",  label: "Alerts",    id: "alerts"    },
     { href: "profile.html", label: "Profile",   id: "profile"   }
   ];

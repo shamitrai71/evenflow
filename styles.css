@@ -1271,3 +1271,9 @@ select.field-input option { background: var(--ink3); }
 #idx-grid-view {
   animation: fadeUp 0.18s var(--ease);
 }
+
+
+/* ── v5 additions ───────────────────────────────────────────── */
+.sym-link { color: inherit; text-decoration: none; border-bottom: 1px dashed var(--txt-muted); }
+.sym-link:hover { color: var(--saffron); border-bottom-color: var(--saffron); }
+.nav-right a.new-dot::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--saffron); vertical-align: middle; }

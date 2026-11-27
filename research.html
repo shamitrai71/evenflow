@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Research — evenflow</title>
+  <link rel="stylesheet" href="styles.css"/>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
+  <style>
+    .rs-grid   { display:grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap:20px; margin-bottom:20px; }
+    .rs-wide   { grid-column: 1 / -1; }
+    .tile-row  { display:grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; gap:14px; margin-bottom:20px; }
+    @media (max-width: 800px) { .tile-row { grid-template-columns: 1fr 1fr; } .rs-grid { grid-template-columns: 1fr; } }
+    .tile      { background:var(--ink3); border:1px solid var(--line); border-radius:var(--r-lg); padding:16px 18px; }
+    .tile .k   { font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--txt-dim); font-weight:700; }
+    .tile .v   { font-family:var(--font-display); font-size:44px; line-height:1.05; margin-top:4px; }
+    .tile .s   { font-size:11px; color:var(--txt-dim); font-family:var(--font-mono); margin-top:2px; }
+    .frow      { display:grid; grid-template-columns: 110px 1fr 46px; gap:10px; align-items:center; padding:7px 0; border-bottom:1px solid var(--line); font-size:12px; }
+    .frow:last-child { border-bottom:0; }
+    .frow .bar { height:6px; background:var(--ink5); border-radius:3px; overflow:hidden; }
+    .frow .bar i { display:block; height:100%; }
+    .frow small { display:block; color:var(--txt-dim); font-size:11px; margin-top:2px; }
+    .chips     { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+    .xchip     { background:var(--ink4); border:1px solid var(--line2); border-radius:20px; padding:4px 12px; font-size:11px; font-family:var(--font-mono); }
+    .fgrid     { display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:12px; }
+    .muted     { color:var(--txt-dim); font-size:12px; }
+    .list      { margin:6px 0 0; padding-left:18px; font-size:13px; line-height:1.55; }
+    .two       { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+    @media (max-width: 700px) { .two { grid-template-columns: 1fr; } }
+    .sev-HIGH { color:var(--red); } .sev-MEDIUM { color:var(--gold); } .sev-LOW { color:var(--txt-dim); }
+    .gtable    { width:100%; border-collapse:collapse; font-size:12px; margin-top:8px; }
+    .gtable th, .gtable td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+    textarea.field-input { min-height:150px; font-family:var(--font-mono); font-size:12px; resize:vertical; }
+    .hist      { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
+    .hist button { font-size:11px; }
+    .hist button.on { border-color:var(--saffron); color:var(--saffron); }
+    details > summary { cursor:pointer; color:var(--saffron); font-size:12px; margin:10px 0; }
+    .disc      { font-size:11px; color:var(--txt-dim); margin:24px 0 8px; line-height:1.5; }
+    .sel-row   { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:20px; }
+    .sel-row input { max-width:260px; }
+    .qa        { border-left:2px solid var(--line3); padding-left:12px; margin:10px 0; font-size:12px; }
+    .qa b      { color:var(--txt-bright); }
+  </style>
+  <script src="auth.js"></script>
+  <script src="engine.js"></script>
+  <script src="callprompt.js"></script>
+  <script src="research-store.js"></script>
+  <script src="kite-client.js"></script>
+  <script src="market-data.js"></script>
+</head>
+<body>
+<nav class="navbar">
+  <div class="nav-left">
+    <img src="assets/logo.svg" class="logo-small" alt="evenflow" onerror="this.style.display='none'"/>
+    <span class="nav-brand">EVENFLOW</span>
+  </div>
+  <div class="nav-right"></div>
+</nav>
+
+<div class="page-container">
+  <div class="page-header">
+    <div><h1>STOCK <span class="hl">RESEARCH</span></h1>
+      <p class="page-subtitle">Technicals + fundamentals + AI call analysis &rarr; one score</p></div>
+  </div>
+
+  <div class="sel-row">
+    <input id="sym" class="field-input" list="sym-list" placeholder="Symbol e.g. INFY" autocomplete="off"/>
+    <datalist id="sym-list"></datalist>
+    <button class="btn btn-primary" onclick="loadSymbol()">Load</button>
+    <span id="load-msg" class="muted"></span>
+  </div>
+
+  <div id="body" style="display:none">
+    <!-- Score tiles -->
+    <div class="tile-row">
+      <div class="tile"><div class="k">Overall</div><div class="v" id="t-overall">&mdash;</div>
+        <div class="s"><span id="t-rating" class="badge"></span> <span id="t-weights"></span></div></div>
+      <div class="tile"><div class="k">Technical</div><div class="v" id="t-tech">&mdash;</div><div class="s">/100 &middot; 6 factors</div></div>
+      <div class="tile"><div class="k">Fundamental</div><div class="v" id="t-fund">&mdash;</div><div class="s" id="t-fund-s">add data below</div></div>
+      <div class="tile"><div class="k">Management</div><div class="v" id="t-mgmt">&mdash;</div><div class="s" id="t-mgmt-s">analyse a call below</div></div>
+    </div>
+
+    <div class="rs-grid">
+      <!-- Technical -->
+      <div class="card">
+        <div class="card-label">Technical score <span id="tech-src" class="muted"></span></div>
+        <div id="tech-factors"></div>
+        <div class="chips" id="tech-extras"></div>
+      </div>
+
+      <!-- Fundamentals -->
+      <div class="card">
+        <div class="card-label">Fundamentals (40 pts)</div>
+        <p class="muted" style="margin-bottom:12px">Enter figures from Tijori / Screener / the annual report. Leave a box empty to skip that factor; the score re-weights over what you provide (needs at least ROE + ROCE).</p>
+        <div class="fgrid">
+          <div><label class="field-label">ROE %</label><input id="f-roe" class="field-input" type="number" step="any"/></div>
+          <div><label class="field-label">ROCE %</label><input id="f-roce" class="field-input" type="number" step="any"/></div>
+          <div><label class="field-label">Debt / Equity</label><input id="f-debtEquity" class="field-input" type="number" step="any"/></div>
+          <div><label class="field-label">Sales growth % YoY</label><input id="f-salesGrowth" class="field-input" type="number" step="any"/></div>
+          <div><label class="field-label">Profit growth % YoY</label><input id="f-profitGrowth" class="field-input" type="number" step="any"/></div>
+          <div><label class="field-label">Promoter %</label><input id="f-promoter" class="field-input" type="number" step="any"/></div>
+          <div><label class="field-label">Promoter pledge %</label><input id="f-pledge" class="field-input" type="number" step="any"/></div>
+        </div>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:12px;font-size:12px"><input type="checkbox" id="f-isFinancial"/> Bank / NBFC / insurer (don't score leverage)</label>
+        <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap">
+          <button class="btn btn-primary" onclick="saveFund()">Save fundamentals</button>
+          <button class="btn btn-danger" onclick="clearFund()">Clear</button>
+          <span id="fund-msg" class="muted" style="align-self:center"></span>
+        </div>
+        <div id="fund-factors" style="margin-top:14px"></div>
+        <details>
+          <summary>Bulk import from CSV</summary>
+          <p class="muted">Header row required. Columns (any order): <code>symbol, roe, roce, debtEquity, salesGrowth, profitGrowth, promoter, pledge, isFinancial</code></p>
+          <textarea id="csv-in" class="field-input" placeholder="symbol,roe,roce,debtEquity,salesGrowth,profitGrowth,promoter,pledge&#10;INFY,31,40,0.1,5,7,14.9,0"></textarea>
+          <div style="display:flex;gap:10px;margin-top:8px;align-items:center">
+            <input type="file" id="csv-file" accept=".csv,text/csv" class="field-input" style="max-width:260px"/>
+            <button class="btn" onclick="importCsv()">Import</button><span id="csv-msg" class="muted"></span>
+          </div>
+        </details>
+      </div>
+
+      <!-- AI call analysis -->
+      <div class="card rs-wide">
+        <div class="card-label">AI conference-call analysis</div>
+        <div class="two">
+          <div>
+            <label class="field-label">Quarter / label</label>
+            <input id="c-quarter" class="field-input" placeholder="e.g. Q2 FY27" style="margin-bottom:12px"/>
+            <label class="field-label">Upload transcript (PDF, MD or TXT)</label>
+            <input type="file" id="c-file" accept=".pdf,.md,.txt,text/plain,application/pdf" class="field-input" onchange="readFile(this)"/>
+            <div id="c-file-msg" class="muted" style="margin:6px 0 10px"></div>
+            <label class="field-label">Transcript text</label>
+            <textarea id="c-text" class="field-input" placeholder="Upload a file above or paste the transcript here"></textarea>
+          </div>
+          <div>
+            <label class="field-label">Access key <span class="muted">(only if you set EVENFLOW_ACCESS_KEY on Netlify)</span></label>
+            <input id="c-key" class="field-input" type="password" placeholder="optional" style="margin-bottom:12px"/>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+              <button class="btn btn-primary" id="c-run" onclick="runAnalysis()">Analyse with AI</button>
+              <button class="btn" onclick="copyPrompt()">Copy prompt</button>
+            </div>
+            <div id="c-msg" class="muted" style="margin-top:10px;min-height:18px"></div>
+            <details>
+              <summary>No API key? Use any chatbot, then paste its JSON here</summary>
+              <p class="muted">1) Click <b>Copy prompt</b>, paste it into ChatGPT / Claude / Gemini. 2) Paste the JSON reply below.</p>
+              <textarea id="c-json" class="field-input" placeholder='{ "summary": { ... } }' style="min-height:100px"></textarea>
+              <button class="btn" style="margin-top:8px" onclick="importJson()">Import JSON result</button>
+            </details>
+            <p class="muted" style="margin-top:10px">Each analysis is stored as structured JSON in this browser and reused &mdash; the model only runs once per transcript. The previous quarter's analysis, if any, is sent along to detect guidance changes.</p>
+          </div>
+        </div>
+        <div id="c-hist" class="hist"></div>
+        <div id="c-result"></div>
+      </div>
+    </div>
+
+    <p class="disc">Scores are mechanical summaries of indicators and of the transcript, intended as decision support. They are not investment advice; verify the inputs and do your own research. AI output can be wrong &mdash; check it against the transcript.</p>
+  </div>
+</div>
+
+<script>
+  var session = requireAuth();
+  if (session) initNav("research");
+
+  var SYM = null, CURRENT_CALL = null;
+  function esc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+  function col(v, hi, lo){ return v >= (hi||70) ? "var(--green)" : v <= (lo||35) ? "var(--red)" : "var(--gold)"; }
+  function $(id){ return document.getElementById(id); }
+
+  /* datalist from the user's watchlist */
+  (function(){
+    var wl = (session && session.watchlist || "").split(",").map(function(s){return s.trim();}).filter(Boolean);
+    $("sym-list").innerHTML = wl.map(function(s){ return "<option value='"+esc(s.replace(".NS",""))+"'>"; }).join("");
+    var q = new URLSearchParams(location.search).get("symbol");
+    if (q) { $("sym").value = q.replace(/\.NS$/i,""); loadSymbol(); }
+  })();
+
+  async function loadSymbol() {
+    var sym = EFStore.norm($("sym").value);
+    if (!sym) return;
+    SYM = sym; $("load-msg").textContent = "Fetching " + sym + "…";
+    try {
+      var r = await EFData.fetchSymbol(sym);
+      $("load-msg").textContent = "";
+      $("body").style.display = "block";
+      history.replaceState(null, "", "research.html?symbol=" + encodeURIComponent(sym));
+      loadFundForm(); renderAll(r.signal, r.source);
+      showCall(EFStore.latestCall(sym));
+    } catch (e) { $("load-msg").innerHTML = "<span style='color:var(--red)'>Could not load " + esc(sym) + ": " + esc(e.message) + "</span>"; }
+  }
+
+  var LAST = null;
+  function renderAll(sig, src) {
+    if (sig) LAST = sig; else { sig = LAST; EFStore.decorate(sig); }
+    src = src || (EFData.cached(SYM) || {}).source;
+    $("t-overall").textContent = sig.overall; $("t-overall").style.color = col(sig.overall);
+    var rb = $("t-rating"); rb.textContent = sig.rating; rb.className = "badge " + (sig.rating==="BUY"?"signal-buy":sig.rating==="SELL"?"signal-sell":"signal-hold");
+    $("t-weights").textContent = Object.keys(sig.weights).map(function(k){ return k.slice(0,4) + " " + sig.weights[k] + "%"; }).join(" · ");
+    $("t-tech").textContent = sig.tech_score; $("t-tech").style.color = col(sig.tech_score);
+    var fs = sig.fund_score;
+    $("t-fund").textContent = fs == null ? "—" : fs; $("t-fund").style.color = fs == null ? "" : col(fs);
+    $("t-fund-s").textContent = fs == null ? (sig.fund ? "need ROE + ROCE" : "add data below") : "/100 · " + sig.fund.coverage + "% of factors";
+    var ms = sig.mgmt_score;
+    $("t-mgmt").textContent = ms == null ? "—" : ms; $("t-mgmt").style.color = ms == null ? "" : col(ms);
+    $("t-mgmt-s").textContent = ms == null ? "analyse a call below" : "/100 · latest call";
+
+    $("tech-src").textContent = "· " + sig.symbol + " @ ₹" + sig.price.toLocaleString("en-IN") + " · data: " + (src === "kite" ? "Kite" : "Yahoo");
+    $("tech-factors").innerHTML = factorRows(sig.factors, 10);
+    var x = sig.extras, ch = [];
+    ch.push("MACD hist " + x.macd.hist + (x.macd.hist > 0 ? " ▲" : " ▼"));
+    ch.push("ADX " + x.adx.adx + (x.adx.adx >= 25 ? " (trending)" : " (weak trend)"));
+    ch.push("Supertrend " + x.supertrend.direction + (x.supertrend.level ? " @ " + x.supertrend.level : ""));
+    if (x.atr) ch.push("ATR " + x.atr.value + " (" + x.atr.pct + "%)");
+    ch.push("OBV " + x.obv_trend.toLowerCase());
+    $("tech-extras").innerHTML = ch.map(function(c){ return "<span class='xchip'>" + esc(c) + "</span>"; }).join("");
+    $("fund-factors").innerHTML = sig.fund ? factorRows(sig.fund.factors) : "";
+  }
+
+  function factorRows(f) {
+    return Object.keys(f).map(function(k){
+      var p = f[k], pct = p.max ? p.pts / p.max * 100 : 0;
+      return "<div class='frow'><div>" + esc(k) + "</div><div><div class='bar'><i style='width:" + pct + "%;background:" + col(pct, 70, 35) + "'></i></div><small>" + esc(p.note) + "</small></div><div style='text-align:right;font-family:var(--font-mono)'>" + p.pts + "/" + p.max + "</div></div>";
+    }).join("");
+  }
+
+  /* ───────── fundamentals ───────── */
+  function loadFundForm() {
+    var f = EFStore.getFund(SYM) || {};
+    EFStore.FUND_FIELDS.forEach(function(k){ $("f-" + k).value = f[k] == null ? "" : f[k]; });
+    $("f-isFinancial").checked = !!f.isFinancial;
+  }
+  function saveFund() {
+    var o = { isFinancial: $("f-isFinancial").checked };
+    EFStore.FUND_FIELDS.forEach(function(k){ o[k] = $("f-" + k).value; });
+    EFStore.setFund(SYM, o); renderAll();
+    var f = LAST.fund;
+    $("fund-msg").textContent = f && f.score == null ? "Saved — add ROE and ROCE (or more factors) to get a score." : "Saved.";
+  }
+  function clearFund() { EFStore.deleteFund(SYM); loadFundForm(); renderAll(); $("fund-msg").textContent = "Cleared."; }
+  function importCsv() {
+    var r = EFStore.importFundCSV($("csv-in").value);
+    $("csv-msg").textContent = r.error ? r.error : "Imported " + r.imported + (r.skipped ? ", skipped " + r.skipped : "");
+    if (!r.error) { loadFundForm(); renderAll(); }
+  }
+  $("csv-file").addEventListener("change", function(){
+    var f = this.files[0]; if (!f) return;
+    var rd = new FileReader(); rd.onload = function(){ $("csv-in").value = rd.result; }; rd.readAsText(f);
+  });
+
+  /* ───────── transcript upload ───────── */
+  function loadScript(src) {
+    return new Promise(function(res, rej){ var s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = function(){ rej(new Error("Could not load PDF reader")); }; document.head.appendChild(s); });
+  }
+  async function readFile(inp) {
+    var f = inp.files[0]; if (!f) return;
+    var msg = $("c-file-msg"); msg.textContent = "Reading " + f.name + "…";
+    try {
+      var text;
+      if (/\.pdf$/i.test(f.name)) {
+        if (!window.pdfjsLib) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js");
+        pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+        var pdf = await pdfjsLib.getDocument({ data: await f.arrayBuffer() }).promise, parts = [];
+        for (var p = 1; p <= pdf.numPages; p++) {
+          var pg = await pdf.getPage(p), tc = await pg.getTextContent();
+          parts.push(tc.items.map(function(i){ return i.str; }).join(" "));
+        }
+        text = parts.join("\n\n");
+        if (text.replace(/\s/g, "").length < 500) throw new Error("No text found — this looks like a scanned PDF. Paste text instead.");
+      } else text = await f.text();
+      $("c-text").value = text;
+      if (!$("c-quarter").value) { var m = f.name.match(/Q[1-4][\s_-]*FY?\s?\d{2,4}/i); if (m) $("c-quarter").value = m[0].replace(/[_-]/g, " ").toUpperCase(); }
+      msg.textContent = f.name + " — " + text.length.toLocaleString() + " characters";
+    } catch (e) { msg.innerHTML = "<span style='color:var(--red)'>" + esc(e.message) + "</span>"; }
+  }
+
+  function previousFor(quarter) {
+    var list = EFStore.getCalls(SYM).filter(function(c){ return c.quarter !== quarter; });
+    return list[0] ? list[0].analysis : null;
+  }
+  function promptText() {
+    return EFPrompt.SYSTEM + "\n\n" + EFPrompt.buildUserPrompt({ symbol: SYM, quarter: $("c-quarter").value.trim(),
+      previous: previousFor($("c-quarter").value.trim()), transcript: $("c-text").value.trim() });
+  }
+  function copyPrompt() {
+    if ($("c-text").value.trim().length < 200) { $("c-msg").textContent = "Add the transcript first."; return; }
+    navigator.clipboard.writeText(promptText()).then(function(){ $("c-msg").textContent = "Prompt copied — paste it into your chatbot."; },
+      function(){ $("c-msg").textContent = "Copy blocked by browser."; });
+  }
+
+  async function runAnalysis() {
+    var text = $("c-text").value.trim(), q = $("c-quarter").value.trim();
+    if (text.length < 500) { $("c-msg").textContent = "Transcript looks too short."; return; }
+    if (!q) { $("c-msg").textContent = "Give the quarter a label (e.g. Q2 FY27)."; return; }
+    var btn = $("c-run"); btn.disabled = true; $("c-msg").textContent = "Analysing… this can take 20–60 seconds.";
+    try {
+      var key = $("c-key").value.trim() || EFStore.accessKey();
+      var headers = { "Content-Type": "application/json" }; if (key) headers["x-evenflow-key"] = key;
+      var r = await fetch("/.netlify/functions/analyze-call", { method: "POST", headers: headers,
+        body: JSON.stringify({ symbol: SYM, quarter: q, transcript: text, previous: previousFor(q) }) });
+      var d; try { d = await r.json(); } catch (e) { throw new Error(r.status === 404 ? "AI function not deployed (works only on the Netlify site). Use the copy-prompt route." : "Bad response " + r.status); }
+      if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+      if (key) EFStore.setAccessKey(key);
+      var saved = EFStore.addCall(SYM, q, d.analysis);
+      $("c-msg").textContent = "Done." + (d.truncated ? " (Transcript was very long; the end was cut off.)" : "");
+      showCall(saved); renderAll();
+    } catch (e) { $("c-msg").innerHTML = "<span style='color:var(--red)'>" + esc(e.message) + "</span>"; }
+    btn.disabled = false;
+  }
+  function importJson() {
+    try {
+      var a = EFPrompt.parseAnalysis($("c-json").value);
+      var q = $("c-quarter").value.trim() || "Imported " + new Date().toLocaleDateString("en-IN");
+      var saved = EFStore.addCall(SYM, q, a); showCall(saved); renderAll(); $("c-msg").textContent = "Imported as " + q + ".";
+    } catch (e) { $("c-msg").innerHTML = "<span style='color:var(--red)'>" + esc(e.message) + "</span>"; }
+  }
+
+  /* ───────── analysis view ───────── */
+  function showCall(call) {
+    CURRENT_CALL = call;
+    var list = EFStore.getCalls(SYM);
+    $("c-hist").innerHTML = list.map(function(c){
+      return "<button class='btn" + (call && c.id === call.id ? " on" : "") + "' onclick=\"pickCall('" + c.id + "')\">" + esc(c.quarter) + "</button>";
+    }).join("") + (call ? "<button class='btn btn-danger' onclick=\"dropCall('" + call.id + "')\">Delete this</button>" : "");
+    $("c-result").innerHTML = call ? renderAnalysis(call.analysis) : "";
+  }
+  function pickCall(id) { showCall(EFStore.getCalls(SYM).filter(function(c){ return c.id === id; })[0]); }
+  function dropCall(id) { if (!confirm("Delete this analysis?")) return; EFStore.deleteCall(SYM, id); showCall(EFStore.latestCall(SYM)); renderAll(); }
+
+  function ul(a) { return a && a.length ? "<ul class='list'>" + a.map(function(x){ return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "<div class='muted'>—</div>"; }
+  function renderAnalysis(a) {
+    var m = EF.computeManagement(a), s = a.scores, bq = a.business_quality, h = "<hr style='border:0;border-top:1px solid var(--line);margin:14px 0'/>";
+    var oc = a.summary.outlook === "POSITIVE" ? "var(--green)" : a.summary.outlook === "NEGATIVE" ? "var(--red)" : "var(--gold)";
+    h += "<div style='font-size:15px;color:var(--txt-bright);font-weight:600'><span style='color:" + oc + "'>" + esc(a.summary.outlook) + " outlook</span> — " + esc(a.summary.headline) + "</div>" + ul(a.summary.bullets);
+    h += "<div class='two' style='margin-top:16px'><div><div class='card-label'>Management score " + (m ? m.score + "/100" : "(incomplete)") + "</div>" +
+      factorRows({
+        "Confidence (30%)": { pts: s.management_confidence || 0, max: 10, note: s.management_confidence == null ? "not scored" : "" },
+        "Visibility (25%)": { pts: s.growth_visibility || 0, max: 10, note: s.growth_visibility == null ? "not scored" : "" },
+        "Risk profile (20%)": { pts: s.risk_profile || 0, max: 10, note: "10 = low risk" },
+        "Capital alloc. (10%)": { pts: s.capital_allocation || 0, max: 10, note: "" },
+        "Analysts (15%)": { pts: s.analyst_reception || 0, max: 10, note: "" } }) + "</div>";
+    h += "<div><div class='card-label'>Business quality &amp; 3-year view</div>" +
+      "<div style='font-size:12px'><b>Stickiness " + (bq.stickiness.score == null ? "—" : bq.stickiness.score + "/10") + "</b> — " + esc(bq.stickiness.note) + "</div>" +
+      "<div style='font-size:12px;margin-top:6px'><b>Moat " + (bq.moat.score == null ? "—" : bq.moat.score + "/10") + "</b> — " + esc(bq.moat.note) + "</div>" +
+      "<div style='font-size:12px;margin-top:10px'>" + esc(a.three_year_view) + "</div>" +
+      "<div style='margin-top:10px'><span class='badge " + (a.verdict.stance==="BUY"?"signal-buy":a.verdict.stance==="SELL"?"signal-sell":"signal-hold") + "'>Call-based stance: " + esc(a.verdict.stance) + "</span> <span class='muted'>" + esc(a.verdict.rationale) + "</span></div></div></div>";
+    h += "<div class='two' style='margin-top:16px'><div><div class='card-label'>Risks</div>" +
+      (a.risks.length ? "<ul class='list'>" + a.risks.map(function(r){ return "<li><b class='sev-" + r.severity + "'>" + esc(r.severity) + "</b> " + esc(r.title) + (r.detail ? " — <span class='muted'>" + esc(r.detail) + "</span>" : "") + "</li>"; }).join("") + "</ul>" : "<div class='muted'>None flagged</div>") +
+      "</div><div><div class='card-label'>Opportunities</div>" +
+      (a.opportunities.length ? "<ul class='list'>" + a.opportunities.map(function(r){ return "<li>" + esc(r.title) + (r.detail ? " — <span class='muted'>" + esc(r.detail) + "</span>" : "") + "</li>"; }).join("") + "</ul>" : "<div class='muted'>—</div>") + "</div></div>";
+    h += "<div class='two' style='margin-top:16px'><div><div class='card-label' style='color:var(--green)'>Bull case</div>" + ul(a.bull) + "</div><div><div class='card-label' style='color:var(--red)'>Bear case</div>" + ul(a.bear) + "</div></div>";
+    h += "<div style='margin-top:16px'><div class='card-label'>Guidance — " + esc(a.guidance.overall) + "</div>" +
+      (a.guidance.items.length ? "<table class='gtable'><tr><th>Metric</th><th>Previous</th><th>Current</th><th>Change</th></tr>" +
+        a.guidance.items.map(function(g){ var c = g.change === "RAISED" ? "var(--green)" : g.change === "CUT" || g.change === "WITHDRAWN" ? "var(--red)" : "var(--txt)";
+          return "<tr><td>" + esc(g.metric) + "</td><td>" + esc(g.previous || "—") + "</td><td>" + esc(g.current) + "</td><td style='color:" + c + ";font-weight:700'>" + esc(g.change) + "</td></tr>"; }).join("") + "</table>" : "<div class='muted'>No guidance given</div>") + "</div>";
+    if (a.repeated_themes.length) h += "<div style='margin-top:16px'><div class='card-label'>Repeated analyst themes</div><div class='chips'>" + a.repeated_themes.map(function(t){ return "<span class='xchip'>" + esc(t) + "</span>"; }).join("") + "</div></div>";
+    if (a.qa.length) h += "<details style='margin-top:12px'><summary>Key Q&amp;A (" + a.qa.length + ")</summary>" + a.qa.map(function(q){ return "<div class='qa'><b>Q" + (q.theme ? " [" + esc(q.theme) + "]" : "") + ":</b> " + esc(q.analyst_question) + "<br/><b>A:</b> " + esc(q.management_response) + "</div>"; }).join("") + "</details>";
+    return h;
+  }
+</script>
+</body>
+</html>
