@@ -47,6 +47,7 @@
   <script src="research-store.js"></script>
   <script src="kite-client.js"></script>
   <script src="market-data.js"></script>
+  <script src="news-client.js"></script>
 </head>
 <body>
 <nav class="navbar">
@@ -183,6 +184,25 @@
       <div id="tg-calls" style="overflow-x:auto;margin-top:14px"></div>
     </div>
 
+    <!-- News & filings -->
+    <div class="card" style="margin-bottom:20px" id="news-card">
+      <div class="card-label">News &amp; filings <span class="muted">· BSE / NSE announcements and headlines</span></div>
+      <div class="news-bar" style="margin-top:12px">
+        <select id="nw-days" class="field-input" onchange="renderNews()"><option value="3">Last 3 days</option><option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option></select>
+        <select id="nw-imp" class="field-input" onchange="renderNews()"><option value="high">Key events only</option><option value="medium" selected>Important + routine filings</option><option value="low">Everything</option></select>
+        <span style="flex:1"></span>
+        <button class="btn" onclick="loadNews(true)">↺ Refresh</button>
+      </div>
+      <div id="nw-status" class="muted" style="min-height:18px"></div>
+      <div id="nw-warn"></div>
+      <div id="nw-list"></div>
+      <details>
+        <summary>BSE scrip code (only if BSE filings don't appear)</summary>
+        <p class="muted">Evenflow looks up the BSE code automatically when BSE and NSE use the same ticker. If it can't, enter the 6-digit BSE code here (e.g. 500209 for Infosys).</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap"><input id="nw-bse" class="field-input" placeholder="e.g. 500209" style="max-width:200px"/><button class="btn" onclick="saveBse()">Save &amp; refresh</button></div>
+      </details>
+    </div>
+
     <p class="disc">Scores are mechanical summaries of indicators and of the transcript, intended as decision support. They are not investment advice; verify the inputs and do your own research. AI output can be wrong &mdash; check it against the transcript.</p>
   </div>
 </div>
@@ -215,6 +235,7 @@
       history.replaceState(null, "", "research.html?symbol=" + encodeURIComponent(sym));
       loadFundForm(); if (!$("tg-date").value) $("tg-date").value = new Date().toISOString().slice(0, 10); tgDateChanged(); renderAll(r.signal, r.source);
       showCall(EFStore.latestCall(sym));
+      loadNews(false);
     } catch (e) { $("load-msg").innerHTML = "<span style='color:var(--red)'>Could not load " + esc(sym) + ": " + esc(e.message) + "</span>"; }
   }
 
@@ -418,6 +439,29 @@
     if (!res.error) renderTargets();
   }
   $("tg-file").addEventListener("change", function(){ var f = this.files[0]; if (!f) return; var rd = new FileReader(); rd.onload = function(){ $("tg-csv").value = rd.result; }; rd.readAsText(f); });
+
+  /* ───────── news & filings ───────── */
+  var NEWS_SEEN_SNAP = null;
+  function renderNews() {
+    if (!SYM) return;
+    var items = EFNews.itemsFor(SYM).map(function(x){ return Object.assign({ symbol: SYM }, x); });
+    var f = { days: +$("nw-days").value, minImp: $("nw-imp").value };
+    $("nw-list").innerHTML = EFNews.renderItems(EFNews.filter(items, f), { showSymbol: false, since: NEWS_SEEN_SNAP });
+    var w = EFNews.warningsFor([SYM]), keys = Object.keys(w);
+    $("nw-warn").innerHTML = keys.length ? "<div class='muted' style='margin:6px 0'>⚠ " + keys.map(function(k){ return EFNews.esc(k + ": " + w[k][0].replace(/^[A-Z0-9&\-]+ \(/, "").replace(/\)$/, "")); }).join(" · ") + "</div>" : "";
+  }
+  async function loadNews(force) {
+    if (!SYM) return;
+    $("nw-bse").value = EFNews.bseCode(SYM);
+    NEWS_SEEN_SNAP = EFNews.seenAt(SYM); renderNews();
+    $("nw-status").textContent = "Loading…";
+    try {
+      var e = await EFNews.fetchFor(SYM, { force: force, days: 14 });
+      $("nw-status").textContent = e.items.length ? "" : "No announcements or headlines found in this window.";
+      renderNews(); setTimeout(function(){ EFNews.markSeen(SYM); }, 2500);
+    } catch (e) { $("nw-status").innerHTML = "<span style='color:var(--red)'>" + EFNews.esc(e.message) + "</span>"; }
+  }
+  function saveBse() { EFNews.setBseCode(SYM, $("nw-bse").value.trim()); loadNews(true); }
 
   /* ───────── analysis view ───────── */
   function showCall(call) {

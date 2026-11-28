@@ -1461,3 +1461,25 @@ code { background: var(--ink4); padding: 1px 5px; border-radius: 4px; }
   .wl-panel-title { font-size: 15px; letter-spacing: 0; }
   .wl-panel-header { padding: 14px 14px; }
 }
+
+/* ── news & filings ── */
+.news-day { margin: 18px 0 6px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--txt-dim); }
+.news-row { display: grid; grid-template-columns: 54px 1fr; gap: 12px; padding: 10px 0 10px 12px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; }
+.news-row.imp-high   { border-left-color: var(--saffron); }
+.news-row.imp-medium { border-left-color: var(--gold); }
+.news-time { font-family: var(--font-mono); font-size: 12px; color: var(--txt-dim); padding-top: 2px; position: relative; }
+.news-new  { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--blue); margin-left: 5px; vertical-align: middle; }
+.news-top  { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 3px; }
+.news-sym  { font-weight: 700; font-size: 12px; color: var(--txt-bright); background: var(--ink4); border: 1px solid var(--line2); border-radius: 6px; padding: 1px 8px; text-decoration: none; }
+.news-sym:hover { border-color: var(--saffron); color: var(--saffron); }
+.news-tag  { font-size: 10px; font-weight: 700; letter-spacing: .05em; color: var(--saffron); background: var(--saffron-dim); border-radius: 6px; padding: 2px 7px; }
+.news-title { display: block; color: var(--txt-bright); font-size: 14px; line-height: 1.4; text-decoration: none; font-weight: 500; }
+.news-title:hover { color: var(--saffron); text-decoration: underline; }
+.news-meta { font-size: 11px; color: var(--txt-muted); margin-top: 3px; }
+.news-bar  { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+.news-bar select { width: auto; min-width: 130px; }
+.news-chk  { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.nb a { display: inline-block; margin-left: 6px; min-width: 18px; text-align: center; font-size: 10px; font-weight: 700; color: #fff; background: var(--saffron); border-radius: 9px; padding: 1px 6px; text-decoration: none; vertical-align: middle; }
+#news-strip { display: none; margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--line2); border-left: 3px solid var(--saffron); border-radius: 10px; background: #fff; font-size: 14px; }
+#news-strip a { color: var(--saffron); font-weight: 700; margin-left: 8px; }
+@media (max-width: 600px) { .news-row { grid-template-columns: 46px 1fr; gap: 8px; padding-left: 8px; } .news-bar select { flex: 1 1 45%; } }

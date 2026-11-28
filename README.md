@@ -40,6 +40,8 @@
 - **Dashboard**: Tech / Fund / Mgmt / Overall columns, sorted by overall score, symbols link to Research.
 - **Data layer** (`market-data.js`): Kite Connect -> Yahoo via Netlify function -> public CORS proxies.
 
+- **News & filings** (`news.html`, Research page section, dashboard badges): BSE and NSE announcements plus Google News headlines for the watchlist, fetched on demand by `netlify/functions/news.js`, cached in the browser for 30 minutes, tagged (results, dividend, corporate action, M&A, governance, board meeting, order, concall, rating) and ranked by importance. The browser remembers what you've seen, so each visit highlights what is new. These are unofficial public endpoints; they can change or block cloud servers. No API keys needed. If BSE filings don't appear for a stock, enter its 6-digit BSE code on the Research page.
+
 ### Netlify environment variables
 | Variable | Purpose |
 |---|---|

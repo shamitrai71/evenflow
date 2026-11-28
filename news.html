@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>News &amp; Filings — evenflow</title>
+  <link rel="stylesheet" href="styles.css"/>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
+  <script src="auth.js"></script>
+  <script src="news-client.js"></script>
+</head>
+<body>
+<nav class="navbar">
+  <div class="nav-left">
+    <img src="assets/logo.svg" class="logo-small" alt="evenflow" onerror="this.style.display='none'"/>
+    <span class="nav-brand">EVENFLOW</span>
+  </div>
+  <div class="nav-right"></div>
+</nav>
+
+<div class="page-container">
+  <div class="page-header">
+    <div><h1>NEWS <span class="hl">&amp; FILINGS</span></h1>
+      <p class="page-subtitle">Exchange announcements and headlines for your watchlist</p></div>
+  </div>
+
+  <div class="card">
+    <div class="news-bar">
+      <select id="f-days" class="field-input" onchange="render()">
+        <option value="1">Last 24 hours</option><option value="3">Last 3 days</option><option value="7" selected>Last 7 days</option><option value="14">Last 14 days</option>
+      </select>
+      <select id="f-imp" class="field-input" onchange="render()">
+        <option value="high">Key events only</option><option value="medium" selected>Important + routine filings</option><option value="low">Everything</option>
+      </select>
+      <label class="news-chk"><input type="checkbox" id="s-BSE" checked onchange="render()"/> BSE</label>
+      <label class="news-chk"><input type="checkbox" id="s-NSE" checked onchange="render()"/> NSE</label>
+      <label class="news-chk"><input type="checkbox" id="s-News" checked onchange="render()"/> News</label>
+      <span style="flex:1"></span>
+      <button class="btn" onclick="markAll()">Mark all as seen</button>
+      <button class="btn btn-primary" id="refresh" onclick="load(true)">↺ Refresh</button>
+    </div>
+    <div id="status" class="muted" style="margin-bottom:6px;min-height:18px"></div>
+    <div id="warn"></div>
+    <div id="list"></div>
+  </div>
+  <p class="disc">Filings come from BSE and NSE public web endpoints and headlines from Google News, all fetched on demand and cached in this browser for 30 minutes. These are unofficial, best-effort sources: they can be delayed, incomplete or temporarily unavailable. Open the linked filing to confirm anything you act on.</p>
+</div>
+
+<script>
+  var session = requireAuth();
+  if (session) initNav("news");
+  var MAXSYMS = 40;
+  var SYMS = ((session && session.watchlist) || "").split(",").map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean).map(EFNews.norm);
+  var TRIMMED = SYMS.length > MAXSYMS; SYMS = SYMS.slice(0, MAXSYMS);
+  var SEEN_SNAP = {};                              // seen timestamps as of page load, so NEW dots stay visible until you mark all
+  SYMS.forEach(function (s) { SEEN_SNAP[s] = EFNews.seenAt(s); });
+  function $(id) { return document.getElementById(id); }
+
+  function render() {
+    var all = [];
+    SYMS.forEach(function (s) { EFNews.itemsFor(s).forEach(function (it) { all.push(Object.assign({ symbol: s }, it)); }); });
+    var f = { days: +$("f-days").value, minImp: $("f-imp").value, sources: { BSE: $("s-BSE").checked, NSE: $("s-NSE").checked, News: $("s-News").checked } };
+    var items = EFNews.filter(all, f);
+    $("list").innerHTML = EFNews.renderItems(items, { showSymbol: true, seenMap: SEEN_SNAP });
+    var w = EFNews.warningsFor(SYMS), keys = Object.keys(w);
+    $("warn").innerHTML = keys.length ? "<details style='margin:6px 0 10px'><summary>Some sources were unavailable (" + keys.map(function (k) { return k + ": " + w[k].length + " stocks"; }).join(", ") + ")</summary><div class='muted' style='line-height:1.6'>" +
+      keys.map(function (k) { return "<b>" + EFNews.esc(k) + "</b>: " + w[k].map(EFNews.esc).join("; "); }).join("<br/>") + "</div></details>" : "";
+  }
+
+  async function load(force) {
+    if (!SYMS.length) { $("list").innerHTML = "<div class='muted' style='padding:14px 0'>Your watchlist is empty. Add stocks on the Dashboard first.</div>"; return; }
+    $("refresh").disabled = true; render();
+    var r = await EFNews.prefetch(SYMS, { max: MAXSYMS, force: force, days: 14, onEach: function (s, e, err, n, total) {
+      $("status").textContent = "Loaded " + n + " of " + total + " stocks…"; if (n % 4 === 0) render(); } });
+    $("refresh").disabled = false; render();
+    $("status").innerHTML = r.fatal ? "<span style='color:var(--red)'>" + EFNews.esc(r.fatal.message) + "</span>"
+      : "Updated " + new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) + " · " + r.done + " stocks" + (r.errors ? " · " + r.errors + " failed" : "") +
+        (TRIMMED ? " · showing the first " + MAXSYMS + " of your watchlist" : "");
+  }
+  function markAll() { EFNews.markAllSeen(SYMS); SYMS.forEach(function (s) { SEEN_SNAP[s] = new Date().toISOString(); }); render(); }
+  load(false);
+</script>
+</body>
+</html>
