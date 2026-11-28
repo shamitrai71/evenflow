@@ -133,6 +133,36 @@
     return { direction: dir === 1 ? "UP" : "DOWN", level: st == null ? null : r2(st) };
   }
 
+  /** Bollinger Bands (20, 2). Not scored: %B, bandwidth and a squeeze flag (bandwidth in the lowest 15% of the last ~6 months). */
+  function bollinger(closes, period, mult) {
+    period = period || 20; mult = mult || 2;
+    var n = closes.length;
+    if (n < period + 5) return null;
+    var bw = [], i, j;
+    for (i = period - 1; i < n; i++) {
+      var w = closes.slice(i - period + 1, i + 1), m = avg(w), v = 0;
+      for (j = 0; j < w.length; j++) v += (w[j] - m) * (w[j] - m);
+      var sd = Math.sqrt(v / period);
+      bw.push({ mid: m, up: m + mult * sd, lo: m - mult * sd, width: m ? (2 * mult * sd) / m : 0 });
+    }
+    var cur = last(bw), price = last(closes);
+    var hist = bw.slice(-126), below = 0;
+    for (i = 0; i < hist.length; i++) if (hist[i].width <= cur.width) below++;
+    var pctile = Math.round(below / hist.length * 100);       // 0 = tightest in window
+    var recent = bw.slice(-10).some(function (b) {
+      var c = 0; for (var k = 0; k < hist.length; k++) if (hist[k].width <= b.width) c++;
+      return c / hist.length <= 0.15;
+    });
+    var rng = cur.up - cur.lo;
+    return {
+      upper: r2(cur.up), middle: r2(cur.mid), lower: r2(cur.lo),
+      percentB: rng ? r2((price - cur.lo) / rng) : 0.5,        // 0 = lower band, 1 = upper band
+      bandwidthPct: r2(cur.width * 100), widthPercentile: pctile,
+      squeeze: hist.length >= 60 && pctile <= 15,
+      recentSqueeze: hist.length >= 60 && recent
+    };
+  }
+
   function adLine(c) {                       // Accumulation / Distribution
     var out = [], run = 0;
     for (var i = 0; i < c.length; i++) {
@@ -227,6 +257,7 @@
     var trend = (e50 != null ? e20 > e50 : price > e20) ? "UP" : "DOWN";
 
     /* 6 Breakout strength */
+    var factorsNoteBO = null;
     var look = c.slice(-Math.min(252, n));
     var high52 = Math.max.apply(null, look.map(function (x) { return x.high; }));
     var pctHigh = r2((price / high52 - 1) * 100);
@@ -239,6 +270,8 @@
     else if (pctHigh >= -15) boPts = 3;
     else boPts = 1;
     var breakout = (brokeOut || pctHigh >= -2) ? "YES" : "NO";
+    var bb = bollinger(closes, 20, 2);
+    if (bb && brokeOut && bb.recentSqueeze) factorsNoteBO = "Above 20d high, out of a squeeze";
 
     var pts = rsiPts + volPts + momPts + adPts + emaPts + boPts;       // 0-60
     var score = Math.round(pts / 60 * 100);
@@ -256,10 +289,10 @@
         Momentum: { pts: momPts, max: 10, note: "10d " + mom10 + "% / 20d " + mom20 + "%" },
         "A/D":    { pts: adPts,  max: 10, note: "A/D slope " + r2(adSlope) + ", OBV " + obvTrend.toLowerCase() },
         "EMA":    { pts: emaPts, max: 10, note: "EMA20 " + r2(e20) + (e50 != null ? " / EMA50 " + r2(e50) : "") + (e200 != null ? " / EMA200 " + r2(e200) : "") },
-        Breakout: { pts: boPts,  max: 10, note: brokeOut ? "Above 20d high" : pctHigh + "% from 52w high" }
+        Breakout: { pts: boPts,  max: 10, note: factorsNoteBO || (brokeOut ? "Above 20d high" : pctHigh + "% from 52w high") }
       },
       extras: {
-        macd: macd(closes), adx: adx(c, 14), supertrend: supertrend(c, 10, 3),
+        bollinger: bb, macd: macd(closes), adx: adx(c, 14), supertrend: supertrend(c, 10, 3),
         atr: (function () { var a = last(atrSeries(c, 14)); return a ? { value: r2(a), pct: r2(a / price * 100) } : null; })(),
         obv_trend: obvTrend
       }
@@ -329,9 +362,83 @@
     return { score: score, rating: ratingFor(score), weights: used };
   }
 
+  /* ───────────── ANALYST TARGETS (separate from the score) ───────────── */
+  var RATING_BUCKETS = {
+    BUY: ["BUY","STRONG BUY","ADD","ACCUMULATE","OUTPERFORM","OVERWEIGHT","POSITIVE","LONG-TERM BUY","TOP PICK"],
+    HOLD:["HOLD","NEUTRAL","MARKET PERFORM","EQUAL WEIGHT","EQUAL-WEIGHT","MAINTAIN","INLINE","IN-LINE"],
+    SELL:["SELL","REDUCE","UNDERPERFORM","UNDERWEIGHT","NEGATIVE","STRONG SELL","EXIT"]
+  };
+  function ratingBucket(r) {
+    r = String(r || "").trim().toUpperCase();
+    for (var b in RATING_BUCKETS) if (RATING_BUCKETS[b].indexOf(r) > -1) return b;
+    return null;
+  }
+  var RANK = { SELL: 0, HOLD: 1, BUY: 2 };
+  function median(a) { if (!a.length) return null; var s = a.slice().sort(function (x, y) { return x - y; }), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+
+  /** Indian results season -> reporting quarter label (default only; user can override). */
+  function deriveQuarter(iso) {
+    var m = /^(\d{4})-(\d{2})-\d{2}$/.exec(iso || ""); if (!m) return "";
+    var y = +m[1], mo = +m[2], q, fy;
+    if (mo >= 7 && mo <= 9) { q = 1; fy = y + 1; } else if (mo >= 10) { q = 2; fy = y + 1; }
+    else if (mo <= 3) { q = 3; fy = y; } else { q = 4; fy = y; }
+    return "Q" + q + " FY" + String(fy).slice(-2);
+  }
+
+  /**
+   * recs: [{id,date:'YYYY-MM-DD',broker,rating,target,quarter,note}]
+   * price: current price (for upside); nowMs: Date.now()
+   * returns { calls (newest first, with revision info), consensus|null, ratings, quarters (oldest first), staleBrokers }
+   */
+  function analystAnalysis(recs, price, nowMs, windowDays) {
+    windowDays = windowDays || 180;
+    var list = (recs || []).filter(function (r) { return r && r.date && r.broker && num(r.target) > 0; })
+      .map(function (r) { return Object.assign({}, r, { target: num(r.target), bucket: ratingBucket(r.rating) }); })
+      .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    var byBroker = {}, i;
+    for (i = 0; i < list.length; i++) {
+      var r = list[i], k = r.broker.trim().toUpperCase(), prev = byBroker[k];
+      r.prevTarget = prev ? prev.target : null;
+      r.changePct = prev ? r2((r.target - prev.target) / prev.target * 100) : null;
+      r.action = prev && r.bucket && prev.bucket && r.bucket !== prev.bucket ? (RANK[r.bucket] > RANK[prev.bucket] ? "UPGRADE" : "DOWNGRADE") : "";
+      byBroker[k] = r;
+    }
+    var cutoff = (nowMs || Date.now()) - windowDays * 864e5, cur = [], stale = 0;
+    Object.keys(byBroker).forEach(function (k) {
+      if (new Date(byBroker[k].date + "T00:00:00Z").getTime() >= cutoff) cur.push(byBroker[k]); else stale++;
+    });
+    var consensus = null, ratings = { BUY: 0, HOLD: 0, SELL: 0 };
+    if (cur.length) {
+      var ts = cur.map(function (x) { return x.target; });
+      cur.forEach(function (x) { if (x.bucket) ratings[x.bucket]++; });
+      consensus = {
+        n: cur.length, mean: r2(avg(ts)), median: r2(median(ts)), high: Math.max.apply(null, ts), low: Math.min.apply(null, ts),
+        upsidePct: price > 0 ? r2((avg(ts) / price - 1) * 100) : null,
+        spreadPct: r2((Math.max.apply(null, ts) - Math.min.apply(null, ts)) / avg(ts) * 100),
+        buyPct: Math.round(ratings.BUY / cur.length * 100)
+      };
+    }
+    // quarterly trend
+    var qs = {};
+    list.forEach(function (x) { var q = x.quarter || deriveQuarter(x.date) || "Unassigned"; (qs[q] = qs[q] || []).push(x); });
+    var quarters = Object.keys(qs).map(function (q) {
+      var rs = qs[q], lb = {};
+      rs.forEach(function (x) { lb[x.broker.trim().toUpperCase()] = x; });          // latest per broker inside the quarter
+      var latest = Object.keys(lb).map(function (k) { return lb[k]; }), t = latest.map(function (x) { return x.target; });
+      var up = 0, dn = 0, flat = 0, bu = 0;
+      rs.forEach(function (x) { if (x.changePct == null) return; if (x.changePct > 0.5) up++; else if (x.changePct < -0.5) dn++; else flat++; });
+      latest.forEach(function (x) { if (x.bucket === "BUY") bu++; });
+      return { quarter: q, first: rs[0].date, n: latest.length, mean: r2(avg(t)), median: r2(median(t)), high: Math.max.apply(null, t), low: Math.min.apply(null, t),
+               buyPct: Math.round(bu / latest.length * 100), raised: up, cut: dn, unchanged: flat };
+    }).sort(function (a, b) { return a.first < b.first ? -1 : 1; });
+    for (i = 0; i < quarters.length; i++) quarters[i].qoqPct = i ? r2((quarters[i].mean / quarters[i - 1].mean - 1) * 100) : null;
+    return { calls: list.slice().reverse(), consensus: consensus, ratings: ratings, quarters: quarters, staleBrokers: stale };
+  }
+
   var api = {
+    analystAnalysis: analystAnalysis, deriveQuarter: deriveQuarter, ratingBucket: ratingBucket,
     CONFIG: CONFIG, emaSeries: emaSeries, rsi: rsi, roc: roc, macd: macd, adx: adx,
-    supertrend: supertrend, atrSeries: atrSeries, adLine: adLine, obvSeries: obvSeries,
+    bollinger: bollinger, supertrend: supertrend, atrSeries: atrSeries, adLine: adLine, obvSeries: obvSeries,
     computeTechnical: computeTechnical, computeFundamental: computeFundamental,
     computeManagement: computeManagement, computeOverall: computeOverall, ratingFor: ratingFor
   };

@@ -62,6 +62,50 @@
     all[k] = (all[k] || []).filter(function (c) { return c.id !== id; }); set(CALL_KEY, JSON.stringify(all));
   }
 
+  /* ── analyst targets (manual / CSV; kept separate from the score) ── */
+  var TGT_KEY = "evenflow_targets";
+  function isoDate(s) {
+    s = String(s || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    var m = /^(\d{1,2})[-\/. ](\d{1,2})[-\/. ](\d{4})$/.exec(s);                 // Indian style DD-MM-YYYY
+    if (m) return m[3] + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[1]).slice(-2);
+    return "";
+  }
+  function getTargets(sym) { return readObj(TGT_KEY)[norm(sym)] || []; }
+  function addTarget(sym, r) {
+    var date = isoDate(r.date), broker = String(r.broker || "").trim(), tp = Number(r.target);
+    if (!date || isNaN(new Date(date).getTime())) return { ok: false, error: "Date must be YYYY-MM-DD or DD-MM-YYYY" };
+    if (!broker) return { ok: false, error: "Broker is required" };
+    if (!(tp > 0)) return { ok: false, error: "Target price must be a positive number" };
+    var all = readObj(TGT_KEY), k = norm(sym), list = all[k] || [];
+    list = list.filter(function (x) { return !(x.date === date && x.broker.toUpperCase() === broker.toUpperCase()); });   // same broker+date -> replace
+    list.push({ id: "t" + Date.now() + Math.floor(Math.random() * 1000), date: date, broker: broker, rating: String(r.rating || "").trim().toUpperCase(),
+      target: tp, quarter: String(r.quarter || "").trim().toUpperCase(), note: String(r.note || "").slice(0, 200) });
+    all[k] = list.slice(-400); set(TGT_KEY, JSON.stringify(all)); return { ok: true };
+  }
+  function deleteTarget(sym, id) {
+    var all = readObj(TGT_KEY), k = norm(sym); all[k] = (all[k] || []).filter(function (x) { return x.id !== id; }); set(TGT_KEY, JSON.stringify(all));
+  }
+  /** CSV header (any order): symbol,date,broker,rating,target,quarter,note.  defaultSym is used when there is no symbol column. */
+  function importTargetsCSV(text, defaultSym) {
+    var lines = String(text || "").split(/\r?\n/).filter(function (l) { return l.trim(); });
+    if (lines.length < 2) return { imported: 0, skipped: 0, error: "Need a header row and at least one data row" };
+    var alias = { symbol: "symbol", ticker: "symbol", date: "date", calldate: "date", broker: "broker", brokerage: "broker", analyst: "broker", firm: "broker",
+      rating: "rating", reco: "rating", recommendation: "rating", call: "rating", target: "target", targetprice: "target", tp: "target", price: "target",
+      quarter: "quarter", period: "quarter", note: "note", notes: "note" };
+    var cols = lines[0].split(",").map(function (h) { return alias[h.trim().toLowerCase().replace(/[^a-z]/g, "")] || null; });
+    if (cols.indexOf("date") < 0 || cols.indexOf("broker") < 0 || cols.indexOf("target") < 0) return { imported: 0, skipped: 0, error: "Header needs date, broker and target columns" };
+    var ok = 0, bad = 0, firstErr = "";
+    for (var i = 1; i < lines.length; i++) {
+      var cells = lines[i].split(","), rec = {};
+      cols.forEach(function (c, j) { if (c) rec[c] = (cells[j] || "").trim(); });
+      var sym = rec.symbol || defaultSym;
+      var res = sym ? addTarget(sym, rec) : { ok: false, error: "No symbol" };
+      if (res.ok) ok++; else { bad++; if (!firstErr) firstErr = "Row " + (i + 1) + ": " + res.error; }
+    }
+    return { imported: ok, skipped: bad, firstError: firstErr };
+  }
+
   /* ── merge into one decorated row ── */
   function decorate(tech) {
     if (!tech) return tech;
@@ -78,6 +122,7 @@
 
   root.EFStore = {
     norm: norm, getFund: getFund, allFund: allFund, setFund: setFund, deleteFund: deleteFund, importFundCSV: importFundCSV,
+    getTargets: getTargets, addTarget: addTarget, deleteTarget: deleteTarget, importTargetsCSV: importTargetsCSV,
     getCalls: getCalls, latestCall: latestCall, addCall: addCall, deleteCall: deleteCall, decorate: decorate,
     accessKey: function () { return get(ACCESS_KEY) || ""; }, setAccessKey: function (v) { set(ACCESS_KEY, v || ""); },
     FUND_FIELDS: FUND_FIELDS

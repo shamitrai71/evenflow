@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="styles.css"/>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
   <style>
-    .rs-grid   { display:grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap:20px; margin-bottom:20px; }
+    .rs-grid   { display:grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap:20px; margin-bottom:20px; }
     .rs-wide   { grid-column: 1 / -1; }
     .tile-row  { display:grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; gap:14px; margin-bottom:20px; }
     @media (max-width: 800px) { .tile-row { grid-template-columns: 1fr 1fr; } .rs-grid { grid-template-columns: 1fr; } }
@@ -154,6 +154,35 @@
       </div>
     </div>
 
+    <!-- Analyst targets (separate from the score) -->
+    <div class="card" style="margin-bottom:20px">
+      <div class="card-label">Analyst targets <span class="muted">· brokerage calls after results · not part of the score</span></div>
+      <div class="tile-row" id="tg-tiles" style="margin:14px 0"></div>
+      <div id="tg-empty" class="muted" style="display:none;margin:6px 0 14px">No analyst calls saved for this stock yet. Add them below (from broker reports, your terminal, or an exported sheet) after each results season.</div>
+      <div id="tg-trend"></div>
+      <div id="tg-qtable" style="overflow-x:auto"></div>
+      <div class="card-label" style="margin-top:18px">Add a call</div>
+      <div class="fgrid" style="align-items:end">
+        <div><label class="field-label">Date</label><input id="tg-date" class="field-input" type="date" onchange="tgDateChanged()"/></div>
+        <div><label class="field-label">Broker</label><input id="tg-broker" class="field-input" placeholder="e.g. Motilal Oswal"/></div>
+        <div><label class="field-label">Rating</label><select id="tg-rating" class="field-input"><option>BUY</option><option>ADD</option><option>HOLD</option><option>REDUCE</option><option>SELL</option></select></div>
+        <div><label class="field-label">Target ₹</label><input id="tg-target" class="field-input" type="number" step="any"/></div>
+        <div><label class="field-label">Results quarter</label><input id="tg-quarter" class="field-input" placeholder="auto"/></div>
+        <div><button class="btn btn-primary" style="width:100%" onclick="addTarget()">Add call</button></div>
+      </div>
+      <div id="tg-msg" class="muted" style="margin-top:8px;min-height:18px"></div>
+      <details>
+        <summary>Bulk import from CSV</summary>
+        <p class="muted">Header row required. Columns (any order): <code>date, broker, rating, target, quarter</code> and optionally <code>symbol</code> (otherwise the stock open on this page is used). Dates as YYYY-MM-DD or DD-MM-YYYY. Same broker + same date replaces the earlier row.</p>
+        <textarea id="tg-csv" class="field-input" placeholder="date,broker,rating,target&#10;21-10-2026,Alpha Securities,BUY,1700" style="min-height:100px"></textarea>
+        <div style="display:flex;gap:10px;margin-top:8px;align-items:center;flex-wrap:wrap">
+          <input type="file" id="tg-file" accept=".csv,text/csv" class="field-input" style="max-width:260px"/>
+          <button class="btn" onclick="importTargets()">Import</button><span id="tg-csv-msg" class="muted"></span>
+        </div>
+      </details>
+      <div id="tg-calls" style="overflow-x:auto;margin-top:14px"></div>
+    </div>
+
     <p class="disc">Scores are mechanical summaries of indicators and of the transcript, intended as decision support. They are not investment advice; verify the inputs and do your own research. AI output can be wrong &mdash; check it against the transcript.</p>
   </div>
 </div>
@@ -184,7 +213,7 @@
       $("load-msg").textContent = "";
       $("body").style.display = "block";
       history.replaceState(null, "", "research.html?symbol=" + encodeURIComponent(sym));
-      loadFundForm(); renderAll(r.signal, r.source);
+      loadFundForm(); if (!$("tg-date").value) $("tg-date").value = new Date().toISOString().slice(0, 10); tgDateChanged(); renderAll(r.signal, r.source);
       showCall(EFStore.latestCall(sym));
     } catch (e) { $("load-msg").innerHTML = "<span style='color:var(--red)'>Could not load " + esc(sym) + ": " + esc(e.message) + "</span>"; }
   }
@@ -212,8 +241,14 @@
     ch.push("Supertrend " + x.supertrend.direction + (x.supertrend.level ? " @ " + x.supertrend.level : ""));
     if (x.atr) ch.push("ATR " + x.atr.value + " (" + x.atr.pct + "%)");
     ch.push("OBV " + x.obv_trend.toLowerCase());
+    if (x.bollinger) {
+      var bb = x.bollinger;
+      ch.push("Bollinger %B " + bb.percentB + (bb.percentB > 1 ? " (above upper band)" : bb.percentB < 0 ? " (below lower band)" : bb.percentB > 0.8 ? " (near upper)" : bb.percentB < 0.2 ? " (near lower)" : ""));
+      ch.push("Band width " + bb.bandwidthPct + "% · " + (bb.squeeze ? "SQUEEZE (tight vs last 6 months)" : bb.recentSqueeze ? "recent squeeze" : "tighter than " + (100 - bb.widthPercentile) + "% of last 6 months"));
+    }
     $("tech-extras").innerHTML = ch.map(function(c){ return "<span class='xchip'>" + esc(c) + "</span>"; }).join("");
     $("fund-factors").innerHTML = sig.fund ? factorRows(sig.fund.factors) : "";
+    renderTargets();
   }
 
   function factorRows(f) {
@@ -313,6 +348,76 @@
       var saved = EFStore.addCall(SYM, q, a); showCall(saved); renderAll(); $("c-msg").textContent = "Imported as " + q + ".";
     } catch (e) { $("c-msg").innerHTML = "<span style='color:var(--red)'>" + esc(e.message) + "</span>"; }
   }
+
+  /* ───────── analyst targets ───────── */
+  function inr(v) { return v == null ? "—" : "₹" + Number(v).toLocaleString("en-IN", { maximumFractionDigits: 0 }); }
+  function pctTxt(v, d) { return v == null ? "—" : (v > 0 ? "+" : "") + v.toFixed(d == null ? 1 : d) + "%"; }
+  function pctCol(v) { return v == null ? "" : v > 0 ? "var(--green)" : v < 0 ? "var(--red)" : ""; }
+  function tgDateChanged() { var q = EF.deriveQuarter($("tg-date").value); $("tg-quarter").placeholder = q || "auto"; }
+
+  function trendSvg(qs, price) {
+    if (qs.length < 2) return "<div class='muted' style='margin:6px 0'>Add calls from at least two results seasons to see the quarterly trend.</div>";
+    var narrow = ($('tg-trend').clientWidth || 700) < 520, W = narrow ? 340 : 640, H = narrow ? 230 : 210, L = narrow ? 52 : 60, R = narrow ? 30 : 48, T = 26, B = 34, vals = [];
+    qs.forEach(function(q){ vals.push(q.high, q.low); }); if (price) vals.push(price);
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), pad = (hi - lo) * 0.12 || hi * 0.05; lo -= pad; hi += pad;
+    function X(i) { return L + (W - L - R) * (qs.length === 1 ? .5 : i / (qs.length - 1)); }
+    function Y(v) { return T + (H - T - B) * (1 - (v - lo) / (hi - lo)); }
+    var g = "";
+    for (var k = 0; k <= 3; k++) { var gv = lo + (hi - lo) * k / 3; g += "<line x1='" + L + "' x2='" + (W - R) + "' y1='" + Y(gv) + "' y2='" + Y(gv) + "' stroke='var(--line2)' stroke-width='1'/><text x='" + (L - 6) + "' y='" + (Y(gv) + 4) + "' text-anchor='end' font-size='10' fill='var(--txt-dim)'>" + inr(gv) + "</text>"; }
+    if (price) g += "<line x1='" + L + "' x2='" + (W - R) + "' y1='" + Y(price) + "' y2='" + Y(price) + "' stroke='var(--blue)' stroke-width='1.5' stroke-dasharray='5 4'/><text x='" + (L + 4) + "' y='" + (Y(price) + 14) + "' text-anchor='start' font-size='10' fill='var(--blue)'>Price " + inr(price) + "</text>";
+    var pts = qs.map(function(q, i){ return X(i) + "," + Y(q.mean); }).join(" ");
+    g += "<polyline points='" + pts + "' fill='none' stroke='var(--saffron)' stroke-width='2.5'/>";
+    qs.forEach(function(q, i){
+      g += "<line x1='" + X(i) + "' x2='" + X(i) + "' y1='" + Y(q.high) + "' y2='" + Y(q.low) + "' stroke='var(--txt-muted)' stroke-width='6' stroke-linecap='round' opacity='.35'/>" +
+           "<circle cx='" + X(i) + "' cy='" + Y(q.mean) + "' r='5' fill='var(--saffron)' stroke='#fff' stroke-width='2'/>" +
+           "<text x='" + X(i) + "' y='" + (Y(q.mean) - 11) + "' text-anchor='middle' font-size='11' font-weight='700' fill='var(--txt-bright)'>" + inr(q.mean) + "</text>" +
+           "<text x='" + X(i) + "' y='" + (H - 12) + "' text-anchor='middle' font-size='11' fill='var(--txt-dim)'>" + esc(q.quarter) + "</text>";
+    });
+    return "<svg viewBox='0 0 " + W + " " + H + "' style='width:100%;max-width:760px;height:auto' role='img' aria-label='Mean analyst target by results quarter'>" + g + "</svg>" +
+           "<div class='muted' style='margin-bottom:8px'>Orange line = average target (latest call per broker in each quarter) · grey bar = high–low range · dashed = current price</div>";
+  }
+
+  function renderTargets() {
+    if (!SYM || !LAST) return;
+    var a = EF.analystAnalysis(EFStore.getTargets(SYM), LAST.price, Date.now());
+    var c = a.consensus, tiles = "";
+    function tile(k, v, s, color) { return "<div class='tile'><div class='k'>" + k + "</div><div class='v' style='font-size:30px" + (color ? ";color:" + color : "") + "'>" + v + "</div><div class='s'>" + s + "</div></div>"; }
+    if (c) {
+      tiles = tile("Average target", inr(c.mean), "median " + inr(c.median) + " · " + c.n + " brokers") +
+              tile("Upside to average", pctTxt(c.upsidePct), "vs " + inr(LAST.price), pctCol(c.upsidePct)) +
+              tile("Ratings", a.ratings.BUY + " / " + a.ratings.HOLD + " / " + a.ratings.SELL, "buy / hold / sell · " + c.buyPct + "% buy") +
+              tile("Range", inr(c.low) + "–" + inr(c.high), "spread " + c.spreadPct + "% of average" + (c.spreadPct > 40 ? " (wide disagreement)" : ""));
+      if (a.staleBrokers) tiles += "";
+    }
+    $("tg-tiles").style.display = c ? "grid" : "none"; $("tg-tiles").innerHTML = tiles;
+    var any = a.calls.length > 0;
+    $("tg-empty").style.display = any ? "none" : "block";
+    if (any && !c) $("tg-empty").style.display = "block", $("tg-empty").textContent = "All saved calls are older than 180 days, so no current consensus is shown. Add recent calls, or see the history below.";
+    $("tg-trend").innerHTML = any ? trendSvg(a.quarters, LAST.price) : "";
+    $("tg-qtable").innerHTML = a.quarters.length ? "<table class='gtable'><tr><th>Results quarter</th><th>Brokers</th><th>Avg target</th><th>vs prior qtr</th><th>High – Low</th><th>% Buy</th><th>Raised / Cut / Same</th></tr>" +
+      a.quarters.slice().reverse().map(function(q){
+        return "<tr><td><b>" + esc(q.quarter) + "</b></td><td>" + q.n + "</td><td>" + inr(q.mean) + "</td><td style='color:" + pctCol(q.qoqPct) + ";font-weight:700'>" + pctTxt(q.qoqPct) + "</td><td>" + inr(q.high) + " – " + inr(q.low) + "</td><td>" + q.buyPct + "%</td>" +
+               "<td><span style='color:var(--green)'>▲" + q.raised + "</span> · <span style='color:var(--red)'>▼" + q.cut + "</span> · " + q.unchanged + "</td></tr>"; }).join("") + "</table>" : "";
+    $("tg-calls").innerHTML = any ? "<div class='card-label'>All calls (newest first)</div><table class='gtable'><tr><th>Date</th><th>Broker</th><th>Rating</th><th>Target</th><th>Revision</th><th>Upside at today's price</th><th></th></tr>" +
+      a.calls.map(function(x){
+        var up = LAST.price ? (x.target / LAST.price - 1) * 100 : null;
+        var rev = x.changePct == null ? "<span class='muted'>first on file</span>" : "<span style='color:" + pctCol(x.changePct) + ";font-weight:700'>" + pctTxt(x.changePct) + "</span> <span class='muted'>from " + inr(x.prevTarget) + "</span>";
+        if (x.action) rev += " <b style='color:" + (x.action === "UPGRADE" ? "var(--green)" : "var(--red)") + "'>" + x.action + "</b>";
+        return "<tr><td>" + esc(x.date) + "</td><td>" + esc(x.broker) + (x.quarter ? " <span class='muted'>· " + esc(x.quarter) + "</span>" : "") + "</td><td>" + esc(x.rating || "—") + (x.bucket ? "" : " <span class='muted' title='Unrecognised rating, not counted in buy/hold/sell'>?</span>") + "</td><td>" + inr(x.target) + "</td><td>" + rev + "</td><td style='color:" + pctCol(up) + "'>" + pctTxt(up) + "</td>" +
+               "<td><button class='btn btn-danger' style='min-height:30px;padding:2px 10px;font-size:11px' onclick=\"dropTarget('" + esc(x.id) + "')\">×</button></td></tr>"; }).join("") + "</table>" : "";
+  }
+  function addTarget() {
+    var res = EFStore.addTarget(SYM, { date: $("tg-date").value, broker: $("tg-broker").value, rating: $("tg-rating").value, target: $("tg-target").value, quarter: $("tg-quarter").value });
+    if (!res.ok) { $("tg-msg").innerHTML = "<span style='color:var(--red)'>" + esc(res.error) + "</span>"; return; }
+    $("tg-msg").textContent = "Added."; $("tg-target").value = ""; $("tg-broker").focus(); renderTargets();
+  }
+  function dropTarget(id) { EFStore.deleteTarget(SYM, id); renderTargets(); }
+  function importTargets() {
+    var res = EFStore.importTargetsCSV($("tg-csv").value, SYM);
+    $("tg-csv-msg").textContent = res.error ? res.error : "Imported " + res.imported + (res.skipped ? ", skipped " + res.skipped + " (" + res.firstError + ")" : "");
+    if (!res.error) renderTargets();
+  }
+  $("tg-file").addEventListener("change", function(){ var f = this.files[0]; if (!f) return; var rd = new FileReader(); rd.onload = function(){ $("tg-csv").value = rd.result; }; rd.readAsText(f); });
 
   /* ───────── analysis view ───────── */
   function showCall(call) {

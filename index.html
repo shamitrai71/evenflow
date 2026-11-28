@@ -7,8 +7,6 @@
   <link rel="stylesheet" href="styles.css"/>
   <style>
     /* Dashboard: subdued matrix so tables/charts are readable */
-    #matrix-canvas { opacity: 0.24 !important; }
-    /* matrix-opacity-override */
   </style>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
@@ -423,43 +421,6 @@ function initNav(activePage) {
   </script>
 </head>
 <body>
-<canvas id="matrix-canvas"></canvas>
-
-  <div id="splash-screen">
-    <div class="splash-inner">
-      <div class="splash-logo-wrap">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="80" height="80">
-          <defs>
-            <linearGradient id="srg" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="#ff9500"/><stop offset="50%" stop-color="#ffcc00"/><stop offset="100%" stop-color="#00e676"/>
-            </linearGradient>
-            <radialGradient id="sbg" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stop-color="#1a2a1a"/><stop offset="100%" stop-color="#04060f"/>
-            </radialGradient>
-            <linearGradient id="swg" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stop-color="#ff9500" stop-opacity="0.2"/>
-              <stop offset="40%" stop-color="#ff9500"/>
-              <stop offset="60%" stop-color="#00e676"/>
-              <stop offset="100%" stop-color="#00e676" stop-opacity="0.2"/>
-            </linearGradient>
-            <filter id="sgl"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-            <clipPath id="scc"><circle cx="60" cy="60" r="54"/></clipPath>
-          </defs>
-          <circle cx="60" cy="60" r="57" fill="none" stroke="url(#srg)" stroke-width="2.5" opacity="0.9"/>
-          <circle cx="60" cy="60" r="54" fill="url(#sbg)"/>
-          <g clip-path="url(#scc)" filter="url(#sgl)">
-            <path d="M10 68 C22 62,30 74,42 68 C54 62,62 74,74 68 C86 62,94 74,110 68" fill="none" stroke="#00e676" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
-            <path d="M10 60 C22 50,30 70,42 60 C54 50,62 70,74 60 C86 50,94 70,110 60" fill="none" stroke="url(#swg)" stroke-width="3" stroke-linecap="round"/>
-            <path d="M10 52 C22 42,30 62,42 52 C54 42,62 62,74 52 C86 42,94 62,110 52" fill="none" stroke="#ff9500" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
-            <circle cx="42" cy="60" r="2.5" fill="#ff9500"/>
-            <circle cx="74" cy="60" r="2.5" fill="#00e676"/>
-          </g>
-        </svg>
-      </div>
-      <h2>EVENFLOW</h2>
-      <p>LOADING ALGO SIGNALS...</p>
-    </div>
-  </div>
 
   <div id="loading-overlay">
     <div class="loading-inner">
@@ -533,6 +494,7 @@ function initNav(activePage) {
             <button class="btn btn-primary" style="font-size:12px;margin-top:4px" onclick="applyWatchlist('index')">
               ▶ Run Signals on This Index
             </button>
+            <button class="btn" style="font-size:12px;margin-top:4px" onclick="indexToCustom()">＋ Copy to Custom List</button>
           </div>
         </div>
 
@@ -540,7 +502,7 @@ function initNav(activePage) {
         <div class="wl-tab-panel" id="wltp-search">
           <div class="suggest-wrap">
             <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;color:var(--txt-dim);text-transform:uppercase;margin-bottom:8px">
-              Search NSE / BSE Stocks
+              Search NSE / BSE Stocks <span id="master-count" style="text-transform:none;letter-spacing:0;font-weight:400"></span>
             </div>
             <div class="suggest-input-row">
               <div style="position:relative;flex:1">
@@ -607,6 +569,7 @@ function initNav(activePage) {
     </div>
 
 
+    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch">
     <table id="signals-table">
       <thead>
         <tr>
@@ -625,8 +588,9 @@ function initNav(activePage) {
         </td></tr>
       </tbody>
     </table>
+    </div>
 
-    <div id="chart-container" style="height:420px;margin-top:20px;"></div>
+    <div id="chart-container" style="height:min(420px,50vh);min-height:260px;margin-top:20px;"></div>
     <div id="alerts-panel" class="alerts"></div>
     <audio id="alert-sound" src="alert.mp3" preload="auto"></audio>
   </div>
@@ -875,15 +839,15 @@ function initNav(activePage) {
     function initChart() {
       if (typeof LightweightCharts === "undefined") return;
       chart = LightweightCharts.createChart(chartEl, {
-        width:chartEl.clientWidth, height:420,
-        layout:{ background:{color:"#080d1a"}, textColor:"#c4d4e8" },
-        grid:  { vertLines:{color:"rgba(255,255,255,0.04)"}, horzLines:{color:"rgba(255,255,255,0.04)"} },
-        rightPriceScale:{ borderColor:"rgba(255,255,255,0.08)" },
-        timeScale:{ borderColor:"rgba(255,255,255,0.08)", timeVisible:true }
+        width:chartEl.clientWidth, height:Math.max(260, Math.min(420, window.innerHeight*0.5)),
+        layout:{ background:{color:"#ffffff"}, textColor:"#1d2940" },
+        grid:  { vertLines:{color:"rgba(16,32,64,0.06)"}, horzLines:{color:"rgba(16,32,64,0.06)"} },
+        rightPriceScale:{ borderColor:"rgba(16,32,64,0.15)" },
+        timeScale:{ borderColor:"rgba(16,32,64,0.15)", timeVisible:true }
       });
       candleSeries = chart.addCandlestickSeries({
-        upColor:"#00e676", downColor:"#ff3d57",
-        borderVisible:false, wickUpColor:"#00e676", wickDownColor:"#ff3d57"
+        upColor:"#0b8f55", downColor:"#d12c44",
+        borderVisible:false, wickUpColor:"#0b8f55", wickDownColor:"#d12c44"
       });
       window.addEventListener("resize", function(){ chart.applyOptions({width:chartEl.clientWidth}); });
     }
@@ -1050,6 +1014,55 @@ function initNav(activePage) {
                  "ORIENTBELL.NS","BAJAJCON.NS"]
       }
     };
+
+    /* NSE archive file for each index (used to fetch the live, complete constituent list) */
+    var INDEX_FILES = {
+      "NIFTY 50":"ind_nifty50list","NIFTY NEXT 50":"ind_niftynext50list","NIFTY BANK":"ind_niftybanklist",
+      "NIFTY IT":"ind_niftyitlist","NIFTY AUTO":"ind_niftyautolist","NIFTY PHARMA":"ind_niftypharmalist",
+      "NIFTY FMCG":"ind_niftyfmcglist","NIFTY METAL":"ind_niftymetallist","NIFTY ENERGY":"ind_niftyenergylist",
+      "NIFTY REALTY":"ind_niftyrealtylist","NIFTY INFRA":"ind_niftyinfralist","NIFTY MIDCAP 50":"ind_niftymidcap50list",
+      "NIFTY SMALLCAP 50":"ind_niftysmallcap50list","NIFTY FIN SERVICE":"ind_niftyfinancelist",
+      "NIFTY HEALTHCARE":"ind_niftyhealthcarelist","NIFTY CONSUMER DUR":"ind_niftyconsumerdurableslist",
+      "NIFTY 100":"ind_nifty100list","NIFTY 200":"ind_nifty200list","NIFTY 500":"ind_nifty500list",
+      "NIFTY MIDCAP 100":"ind_niftymidcap100list","NIFTY MIDCAP 150":"ind_niftymidcap150list",
+      "NIFTY SMALLCAP 100":"ind_niftysmallcap100list","NIFTY SMALLCAP 250":"ind_niftysmallcap250list",
+      "NIFTY MICROCAP 250":"ind_niftymicrocap250_list","NIFTY TOTAL MARKET":"ind_niftytotalmarket_list"
+    };
+    ["NIFTY 100","NIFTY 200","NIFTY 500","NIFTY MIDCAP 100","NIFTY MIDCAP 150","NIFTY SMALLCAP 100","NIFTY SMALLCAP 250","NIFTY MICROCAP 250","NIFTY TOTAL MARKET"].forEach(function(n){
+      NIFTY_INDICES[n] = { sector: "Broad Market", stocks: [], liveOnly: true };
+    });
+    var _LIVE_KEY = "evenflow_live_lists", LIVE_TTL = 3*24*3600*1000;
+    function liveCache() { try { return JSON.parse(_store.get(_LIVE_KEY)||"{}"); } catch(e){ return {}; } }
+    function liveSave(c) { _store.set(_LIVE_KEY, JSON.stringify(c)); }
+    async function nseFn(qs) {
+      var r = await fetch("/.netlify/functions/nse-lists?" + qs);
+      var d; try { d = await r.json(); } catch(e) { throw new Error(r.status===404 ? "needs the Netlify deploy" : "bad response"); }
+      if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+      return d.stocks;
+    }
+    /* Pull the real constituent list for an index; falls back to the built-in list if NSE/Netlify is unreachable */
+    async function loadLiveIndex(idxName) {
+      var file = INDEX_FILES[idxName]; if (!file) return false;
+      var c = liveCache(), hit = c[idxName];
+      if (hit && Date.now() - hit.t < LIVE_TTL) { NIFTY_INDICES[idxName].stocks = hit.stocks; NIFTY_INDICES[idxName].live = true; return true; }
+      var stocks = await nseFn("type=index&file=" + file);
+      if (!stocks.length) throw new Error("empty list");
+      NIFTY_INDICES[idxName].stocks = stocks; NIFTY_INDICES[idxName].live = true;
+      c[idxName] = { t: Date.now(), stocks: stocks }; liveSave(c);
+      return true;
+    }
+    /* Full NSE equity universe for search (~2,000 stocks) */
+    async function loadFullMaster() {
+      var c = liveCache(), hit = c.__equity, list;
+      if (hit && Date.now() - hit.t < 7*24*3600*1000) list = hit.stocks;
+      else {
+        try { list = await nseFn("type=equity"); c.__equity = { t: Date.now(), stocks: list }; liveSave(c); }
+        catch(e) { console.warn("Full NSE list unavailable:", e.message); return; }
+      }
+      var have = {}; STOCK_MASTER.forEach(function(m){ have[m.sym] = 1; });
+      list.forEach(function(x){ if (!have[x.sym]) STOCK_MASTER.push({ sym:x.sym, name:x.name, sector:"NSE" }); });
+      var el = document.getElementById("master-count"); if (el) el.textContent = STOCK_MASTER.length.toLocaleString("en-IN") + " stocks searchable";
+    }
 
     /* ── Comprehensive NSE stock master (for auto-suggest) ────── */
     var STOCK_MASTER = [
@@ -1261,22 +1274,39 @@ function initNav(activePage) {
         card.dataset.idx = idxName;
         card.innerHTML =
           "<div class='idx-name'>"+idxName+"</div>"+
-          "<div class='idx-count'>"+idx.stocks.length+" stocks</div>"+
+          "<div class='idx-count'>"+(idx.liveOnly && !idx.stocks.length ? "load full list" : idx.stocks.length+" stocks"+(idx.live ? " · live" : ""))+"</div>"+
           "<div class='idx-sector'>"+idx.sector+"</div>";
         card.addEventListener("click", function(){ selectIndex(idxName, card); });
         grid.appendChild(card);
       });
     }
 
-    function selectIndex(idxName, card) {
-      /* Deselect all */
+    async function selectIndex(idxName, card) {
       document.querySelectorAll(".index-card").forEach(function(c){ c.classList.remove("selected"); });
       card.classList.add("selected");
+      var idx = NIFTY_INDICES[idxName], cnt = card.querySelector(".idx-count");
+      if (INDEX_FILES[idxName] && !idx.live) {
+        if (cnt) cnt.textContent = "loading…";
+        try { await loadLiveIndex(idxName); }
+        catch(e) {
+          if (idx.liveOnly) showToastWL(idxName + " needs the live NSE list (" + e.message + ")", "warn");
+          else showToastWL("Live " + idxName + " list unavailable (" + e.message + ") - using built-in list", "warn");
+        }
+      }
+      if (cnt) cnt.textContent = (idx.liveOnly && !idx.stocks.length ? "load full list" : idx.stocks.length + " stocks" + (idx.live ? " · live" : ""));
       wlState.activeIndex  = idxName;
-      wlState.indexStocks  = NIFTY_INDICES[idxName].stocks.slice();
+      wlState.indexStocks  = idx.stocks.slice();
       wlState.activeListName = idxName;
       renderIndexChips();
       document.getElementById("wl-active-label").textContent = idxName;
+    }
+
+    /* Copy the selected index into the custom list so it can be edited / extended / saved */
+    function indexToCustom() {
+      if (!wlState.indexStocks.length) { showToastWL("Select an index first", "warn"); return; }
+      wlState.indexStocks.forEach(function(sym){ if (wlState.customStocks.indexOf(sym) === -1) wlState.customStocks.push(sym); });
+      renderCustomChips(); updateWLCounts();
+      showToastWL(wlState.indexStocks.length + " stocks copied to your custom list", "ok");
     }
 
     function renderIndexChips() {
@@ -1326,7 +1356,7 @@ function initNav(activePage) {
       } else if (e.key === "Enter") {
         if (suggestHighlight >= 0 && items[suggestHighlight]) {
           items[suggestHighlight].click();
-        } else if (val.trim()) {
+        } else if (document.getElementById("stock-search").value.trim()) {
           /* Allow direct symbol entry (for custom .NS symbols not in master) */
           var raw = document.getElementById("stock-search").value.trim().toUpperCase();
           if (!raw.includes(".")) raw += ".NS";
@@ -1347,43 +1377,39 @@ function initNav(activePage) {
     }
 
     function showSuggestions(query) {
-      var q = query.toLowerCase();
-      var results = STOCK_MASTER.filter(function(s) {
-        return s.sym.toLowerCase().includes(q) ||
-               s.name.toLowerCase().includes(q) ||
-               s.sector.toLowerCase().includes(q) ||
-               s.sym.replace(".NS","").toLowerCase().includes(q);
-      }).slice(0, 12);
-
+      var q = query.toLowerCase().trim(), qs = q.replace(/\.ns$/, "");
       var drop = document.getElementById("suggest-drop");
       suggestHighlight = -1;
-
-      if (!results.length) {
-        drop.innerHTML = "<div class='suggest-no-results'>No matches. Press Enter to add <b>"+
-          query.toUpperCase()+(query.toUpperCase().includes(".")?"":" .NS")+"</b> directly.</div>";
-        drop.classList.add("open"); return;
+      if (!qs) { closeSuggest(); return; }
+      /* rank: symbol prefix > symbol contains > name contains > sector */
+      var ranked = [];
+      for (var i = 0; i < STOCK_MASTER.length; i++) {
+        var m = STOCK_MASTER[i], sy = m.sym.replace(".NS","").toLowerCase(), nm = m.name.toLowerCase(), r = 9;
+        if (sy === qs) r = 0; else if (sy.indexOf(qs) === 0) r = 1; else if (sy.indexOf(qs) > -1) r = 2;
+        else if (nm.indexOf(qs) === 0) r = 3; else if (nm.indexOf(qs) > -1) r = 4;
+        else if ((m.sector||"").toLowerCase().indexOf(qs) > -1) r = 5;
+        if (r < 9) ranked.push({m:m, r:r});
       }
+      ranked.sort(function(a,b){ return a.r - b.r; });
+      var results = ranked.slice(0, 20).map(function(x){ return x.m; });
 
-      /* Highlight matching chars */
       function hl(text, q) {
         var idx = text.toLowerCase().indexOf(q);
         if (idx === -1) return text;
         return text.slice(0,idx)+"<em>"+text.slice(idx,idx+q.length)+"</em>"+text.slice(idx+q.length);
       }
-
-      drop.innerHTML = results.map(function(s) {
+      var raw = query.trim().toUpperCase().replace(/[^A-Z0-9&.\-]/g, ""), direct = raw + (raw.indexOf(".")>-1 ? "" : ".NS");
+      var html = results.map(function(s) {
         var already = wlState.customStocks.indexOf(s.sym) !== -1;
         return "<div class='suggest-item"+(already?" already-added":"")+"' "+
-               (already?"":"onclick='pickSuggestion(\""+s.sym+"\",\""+s.name.replace(/'/g,"\\'")+"\")'")+" >"+
-          "<div>"+
-            "<div class='suggest-sym'>"+hl(s.sym.replace(".NS",""), q)+"</div>"+
-            "<div class='suggest-name'>"+hl(s.name, q)+(already?" · <span style='color:var(--green);font-size:10px'>✓ Added</span>":"")+"</div>"+
-          "</div>"+
-          "<div class='suggest-sector'>"+s.sector+"</div>"+
-        "</div>";
+               (already?"":"onclick='pickSuggestion(\""+s.sym+"\",\""+s.name.replace(/'/g,"\\'").replace(/"/g,"")+"\")'")+" >"+
+          "<div><div class='suggest-sym'>"+hl(s.sym.replace(".NS",""), qs)+"</div>"+
+          "<div class='suggest-name'>"+hl(s.name, qs)+(already?" · <span style='color:var(--green);font-size:10px'>✓ Added</span>":"")+"</div></div>"+
+          "<div class='suggest-sector'>"+s.sector+"</div></div>";
       }).join("");
-
-      drop.classList.add("open");
+      if (raw) html += "<div class='suggest-no-results' style='cursor:pointer' onclick='pickSuggestion(\""+direct+"\",\""+direct+"\")'>"+
+        (results.length ? "Not listed? " : "No matches. ")+"Add <b>"+direct+"</b> directly (any NSE symbol; use .BO for BSE)</div>";
+      drop.innerHTML = html; drop.classList.add("open");
     }
 
     function closeSuggest() {
@@ -1563,8 +1589,7 @@ function initNav(activePage) {
         if (!e.target.closest(".suggest-wrap")) closeSuggest();
       });
 
-      /* Open panel by default */
-      document.getElementById("wl-panel").classList.add("open");
+      /* panel stays collapsed so signals show first */
     }
 
 
@@ -1577,171 +1602,13 @@ function initNav(activePage) {
       if(refreshBtn) refreshBtn.addEventListener("click", function(){ EFData.clearCache(); fetchSignals(); });
       initWatchlistManager();
       renderSourceUI();
+      loadFullMaster();
       fetchSignals();
       /* Auto-refresh every 5 min */
       refreshTimer = setInterval(fetchSignals, 300000);
     });
   </script>
 
-<script>
-/* ═══════════════════════════════════════════════════════════════════
-   EVENFLOW — Horizontal Wave Flow Background
-   Left-to-right streams of Nifty 50 stock names riding sine waves.
-   Each row undulates independently — offset phase, amplitude, speed.
-   Colours: saffron → gold → green gradient per row.
-═══════════════════════════════════════════════════════════════════ */
-(function() {
-  var canvas = document.getElementById("matrix-canvas");
-  if (!canvas) return;
-  var ctx = canvas.getContext("2d");
 
-  /* ── Nifty 50 tickers + financial symbols ─────────────────────── */
-  var NIFTY_TOKENS = [
-    "RELIANCE","TCS","HDFCBANK","INFY","ICICIBANK",
-    "HINDUNILVR","ITC","SBIN","BHARTIARTL","KOTAKBANK",
-    "LT","AXISBANK","ASIANPAINT","MARUTI","SUNPHARMA",
-    "TITAN","BAJFINANCE","WIPRO","ONGC","POWERGRID",
-    "NTPC","ULTRACEMCO","NESTLEIND","HCLTECH","DIVISLAB",
-    "TECHM","BAJAJ-AUTO","TATAMOTORS","COALINDIA","GRASIM",
-    "TATASTEEL","JSWSTEEL","ADANIENT","ADANIPORTS","CIPLA",
-    "DRREDDY","INDUSINDBK","BRITANNIA","EICHERMOT","SBILIFE",
-    "HDFCLIFE","BPCL","HEROMOTOCO","APOLLOHOSP","TATACONSUM",
-    "BAJAJFINSV","HINDALCO","UPL","M&M","SHREECEM",
-    "▲","▼","BUY","SELL","HOLD","₹","%","RSI","EMA","MACD",
-    "0.00","1.23","▲2.4%","▼0.8%","52W","PE","EPS","VOL"
-  ];
-
-  /* ── Row config ───────────────────────────────────────────────── */
-  var FONT_SIZE   = 13;
-  var GAP         = 52;   /* horizontal gap between tokens */
-  var rows        = [];
-
-  /* Colour palette — each row cycles through brand colours */
-  var ROW_PALETTES = [
-    { head:"rgba(0,230,118,1)",   trail:"rgba(0,180,90,",   glow:"rgba(0,230,118,0.4)"  },  /* green */
-    { head:"rgba(255,160,0,1)",   trail:"rgba(200,120,0,",  glow:"rgba(255,160,0,0.35)" },  /* saffron */
-    { head:"rgba(0,200,118,1)",   trail:"rgba(0,160,90,",   glow:"rgba(0,200,118,0.3)"  },  /* mid green */
-    { head:"rgba(255,200,0,1)",   trail:"rgba(200,150,0,",  glow:"rgba(255,200,0,0.3)"  },  /* gold */
-    { head:"rgba(0,176,255,0.9)", trail:"rgba(0,130,200,",  glow:"rgba(0,176,255,0.3)"  },  /* blue accent */
-    { head:"rgba(0,230,118,0.7)", trail:"rgba(0,170,80,",   glow:"rgba(0,230,118,0.2)"  },  /* faint green */
-  ];
-
-  function buildTokenStream() {
-    /* Shuffle Nifty tokens so each row gets a different mix */
-    var arr = NIFTY_TOKENS.slice();
-    for (var i = arr.length-1; i > 0; i--) {
-      var j = Math.floor(Math.random()*(i+1));
-      var tmp = arr[i]; arr[i]=arr[j]; arr[j]=tmp;
-    }
-    /* Repeat to fill wide screens */
-    while (arr.length < 120) arr = arr.concat(arr);
-    return arr;
-  }
-
-  function initRows() {
-    rows = [];
-    var numRows = Math.ceil(canvas.height / GAP) + 2;
-    for (var i = 0; i < numRows; i++) {
-      var pal = ROW_PALETTES[i % ROW_PALETTES.length];
-      rows.push({
-        y:          (i + 0.5) * GAP,               /* base vertical position */
-        x:          -(Math.random() * 800),         /* stagger start positions */
-        speed:      0.4 + Math.random() * 0.9,      /* scroll speed px/frame */
-        tokens:     buildTokenStream(),             /* what to render */
-        phase:      Math.random() * Math.PI * 2,    /* sine wave phase offset */
-        amplitude:  6 + Math.random() * 14,         /* wave height in px */
-        freq:       0.008 + Math.random() * 0.006,  /* wave frequency */
-        trailLen:   6 + Math.floor(Math.random()*8),/* how many tokens fade behind head */
-        pal:        pal,
-        bright:     Math.random() < 0.15,           /* occasional bright row */
-        time:       Math.random() * 1000            /* independent time counter */
-      });
-    }
-  }
-
-  /* ── Resize ───────────────────────────────────────────────────── */
-  function resize() {
-    canvas.width  = window.innerWidth;
-    canvas.height = window.innerHeight;
-    initRows();
-  }
-  window.addEventListener("resize", resize);
-  resize();
-
-  /* ── Draw loop ────────────────────────────────────────────────── */
-  function draw() {
-    /* Fade trail — lower alpha = longer ghost */
-    ctx.fillStyle = "rgba(4,6,15,0.15)";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    var W = canvas.width;
-
-    for (var ri = 0; ri < rows.length; ri++) {
-      var row = rows[ri];
-      row.time  += 0.016;
-      row.x     += row.speed;
-
-      /* Wrap row x when all tokens have scrolled off-screen right */
-      var totalWidth = row.tokens.length * GAP;
-      if (row.x > totalWidth) row.x -= totalWidth;
-
-      var pal = row.pal;
-      ctx.font = FONT_SIZE + "px 'DM Mono', monospace";
-
-      /* Render tokens */
-      for (var ti = 0; ti < row.tokens.length; ti++) {
-        var tx = (ti * GAP) - row.x;
-
-        /* Only draw what's on screen + a small margin */
-        if (tx < -GAP * 2 || tx > W + GAP * 2) continue;
-
-        /* Sine wave vertical displacement */
-        var wave = Math.sin(row.time * 1.2 + ti * row.freq * 80 + row.phase) * row.amplitude;
-        var ty   = row.y + wave;
-
-        /* Figure out how far back in the trail this token is */
-        /* Treat tokens left of current x as "trail", right as "ahead" */
-        var headTokenIdx = Math.floor(row.x / GAP) % row.tokens.length;
-        var distFromHead = (ti - headTokenIdx + row.tokens.length) % row.tokens.length;
-
-        var isHead  = distFromHead === 0;
-        var inTrail = distFromHead <= row.trailLen;
-        var depth   = distFromHead; /* 0 = head, higher = further back */
-
-        if (isHead) {
-          ctx.fillStyle   = pal.head;
-          ctx.shadowBlur  = row.bright ? 20 : 12;
-          ctx.shadowColor = pal.glow;
-          ctx.globalAlpha = 1;
-        } else if (inTrail) {
-          var fade = 1 - (depth / (row.trailLen + 1));
-          ctx.fillStyle   = pal.trail + (fade * 0.85) + ")";
-          ctx.shadowBlur  = 4;
-          ctx.shadowColor = pal.glow;
-          ctx.globalAlpha = fade;
-        } else {
-          /* Far behind — very faint ambient */
-          var ambAlpha = 0.04 + Math.random() * 0.04;
-          ctx.fillStyle   = pal.trail + ambAlpha + ")";
-          ctx.shadowBlur  = 0;
-          ctx.globalAlpha = ambAlpha;
-        }
-
-        ctx.fillText(row.tokens[ti], tx, ty);
-      }
-
-      /* Reset alpha/shadow after each row */
-      ctx.globalAlpha = 1;
-      ctx.shadowBlur  = 0;
-      ctx.shadowColor = "transparent";
-    }
-
-    requestAnimationFrame(draw);
-  }
-
-  draw();
-})();
-
-</script>
 </body>
 </html>
