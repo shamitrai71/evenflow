@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>Sign In — evenflow</title>
   <link rel="stylesheet" href="styles.css"/>
-  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
+  <link rel="icon" type="image/png" href="assets/favicon.png"/>
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png"/>
   <script>
 /**
  * evenflow — auth.js  v4
@@ -235,6 +236,7 @@ var PAGE_META = {
   "dashboard": { label: "Dashboard", href: "index.html",   parent: null },
   "research":  { label: "Research",  href: "research.html", parent: "dashboard" },
   "news":      { label: "News",      href: "news.html",     parent: "dashboard" },
+  "portfolio": { label: "Portfolio", href: "portfolio.html", parent: "dashboard" },
   "alerts":    { label: "Alerts",    href: "alerts.html",  parent: "dashboard" },
   "profile":   { label: "Profile",   href: "profile.html", parent: "dashboard" },
   "admin":     { label: "Admin",     href: "admin.html",   parent: "dashboard" }
@@ -390,6 +392,7 @@ function initNav(activePage) {
     { href: "index.html",   label: "Dashboard", id: "dashboard" },
     { href: "research.html", label: "Research",  id: "research"  },
     { href: "news.html",     label: "News",      id: "news"      },
+    { href: "portfolio.html", label: "Portfolio", id: "portfolio" },
     { href: "alerts.html",  label: "Alerts",    id: "alerts"    },
     { href: "profile.html", label: "Profile",   id: "profile"   }
   ];
@@ -418,36 +421,8 @@ function initNav(activePage) {
 <body class="login-page">
 
 <div class="login-box">
-  <div class="login-logo-svg">
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="60" height="60">
-      <defs>
-        <linearGradient id="lrg" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="#ff9500"/><stop offset="50%" stop-color="#ffcc00"/><stop offset="100%" stop-color="#00e676"/>
-        </linearGradient>
-        <radialGradient id="lbg" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="#1a2a1a"/><stop offset="100%" stop-color="#04060f"/>
-        </radialGradient>
-        <linearGradient id="lwg" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stop-color="#ff9500" stop-opacity="0.2"/>
-          <stop offset="40%" stop-color="#ff9500"/>
-          <stop offset="60%" stop-color="#00e676"/>
-          <stop offset="100%" stop-color="#00e676" stop-opacity="0.2"/>
-        </linearGradient>
-        <filter id="lgl"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-        <clipPath id="lcc"><circle cx="60" cy="60" r="54"/></clipPath>
-      </defs>
-      <circle cx="60" cy="60" r="57" fill="none" stroke="url(#lrg)" stroke-width="2.5"/>
-      <circle cx="60" cy="60" r="54" fill="url(#lbg)"/>
-      <g clip-path="url(#lcc)" filter="url(#lgl)">
-        <path d="M10 68 C22 62,30 74,42 68 C54 62,62 74,74 68 C86 62,94 74,110 68" fill="none" stroke="#00e676" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
-        <path d="M10 60 C22 50,30 70,42 60 C54 50,62 70,74 60 C86 50,94 70,110 60" fill="none" stroke="url(#lwg)" stroke-width="3" stroke-linecap="round"/>
-        <path d="M10 52 C22 42,30 62,42 52 C54 42,62 62,74 52 C86 42,94 62,110 52" fill="none" stroke="#ff9500" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
-        <circle cx="42" cy="60" r="2.5" fill="#ff9500"/>
-        <circle cx="74" cy="60" r="2.5" fill="#00e676"/>
-      </g>
-    </svg>
-  </div>
-  <h1>EVENFLOW</h1>
+  <div class="login-logo-img"><img src="assets/logo-full.png" alt="EVENFLOW" width="780" height="359"/></div>
+  <h1 class="sr-only">EVENFLOW</h1>
   <p class="sub">Algo Signal Intelligence Platform</p>
 
   <div class="form-group">
@@ -501,7 +476,7 @@ function initNav(activePage) {
           <span style="color:var(--txt-bright)">super124</span>
         </div>
         <button onclick="fillCreds('shamitrai71','super124')"
-          style="margin-top:8px;width:100%;background:var(--saffron-dim);border:1px solid rgba(255,149,0,0.2);
+          style="margin-top:8px;width:100%;background:var(--saffron-dim);border:1px solid rgba(11,95,138,0.2);
                  border-radius:var(--r);color:var(--saffron);font-size:11px;font-weight:700;
                  padding:6px;cursor:pointer;font-family:var(--font-body);letter-spacing:0.08em">
           USE THESE CREDENTIALS

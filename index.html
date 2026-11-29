@@ -8,7 +8,8 @@
   <style>
     /* Dashboard: subdued matrix so tables/charts are readable */
   </style>
-  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
+  <link rel="icon" type="image/png" href="assets/favicon.png"/>
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png"/>
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <script src="engine.js"></script>
   <script src="research-store.js"></script>
@@ -244,6 +245,7 @@ var PAGE_META = {
   "dashboard": { label: "Dashboard", href: "index.html",   parent: null },
   "research":  { label: "Research",  href: "research.html", parent: "dashboard" },
   "news":      { label: "News",      href: "news.html",     parent: "dashboard" },
+  "portfolio": { label: "Portfolio", href: "portfolio.html", parent: "dashboard" },
   "alerts":    { label: "Alerts",    href: "alerts.html",  parent: "dashboard" },
   "profile":   { label: "Profile",   href: "profile.html", parent: "dashboard" },
   "admin":     { label: "Admin",     href: "admin.html",   parent: "dashboard" }
@@ -399,6 +401,7 @@ function initNav(activePage) {
     { href: "index.html",   label: "Dashboard", id: "dashboard" },
     { href: "research.html", label: "Research",  id: "research"  },
     { href: "news.html",     label: "News",      id: "news"      },
+    { href: "portfolio.html", label: "Portfolio", id: "portfolio" },
     { href: "alerts.html",  label: "Alerts",    id: "alerts"    },
     { href: "profile.html", label: "Profile",   id: "profile"   }
   ];
@@ -427,7 +430,7 @@ function initNav(activePage) {
 
   <div id="loading-overlay">
     <div class="loading-inner">
-      <img src="assets/logo.svg" class="loading-logo" alt="" onerror="this.style.display='none'"/>
+      <img src="assets/logo-mark.png" class="loading-logo" alt="" onerror="this.style.display='none'"/>
       <div class="spinner"></div>
       <p style="color:var(--txt-dim);font-size:12px;letter-spacing:0.1em">UPDATING SIGNALS...</p>
     </div>
@@ -435,7 +438,7 @@ function initNav(activePage) {
 
   <nav class="navbar">
     <div class="nav-left">
-      <img src="assets/logo.svg" class="logo-small" alt="evenflow" onerror="this.style.display='none'"/>
+      <img src="assets/logo-mark.png" class="logo-small" alt="evenflow" onerror="this.style.display='none'"/>
       <span class="nav-brand">EVENFLOW</span>
       <div class="nav-ticker" id="nav-market-ticker">CHECKING...</div>
     </div>
@@ -519,6 +522,16 @@ function initNav(activePage) {
               </div>
             </div>
           </div>
+          <div style="margin:14px 0 8px">
+            <label class="field-label" for="custom-wl-name">Name your watchlist</label>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+              <input type="text" id="custom-wl-name" class="new-wl-input" maxlength="40" autocomplete="off"
+                     placeholder="e.g. My Top Picks, IT Leaders, Dividend Stocks"
+                     style="flex:1;min-width:200px" onkeydown="if(event.key==='Enter'){saveCustomWatchlist();event.preventDefault();}"/>
+              <button class="btn btn-primary" onclick="saveCustomWatchlist()">💾 Save list</button>
+            </div>
+            <div id="wl-name-hint" class="muted" style="font-size:12px;margin-top:4px">Give it a name, then Save. Saved lists appear under "Saved Lists".</div>
+          </div>
           <div class="chips-label">
             <span>YOUR CUSTOM WATCHLIST</span>
             <span class="chips-count" id="custom-chip-count">0 stocks</span>
@@ -529,9 +542,6 @@ function initNav(activePage) {
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px">
             <button class="btn btn-primary" style="font-size:12px" onclick="applyWatchlist('custom')">
               ▶ Run Signals
-            </button>
-            <button class="btn" style="font-size:12px" onclick="saveCustomWatchlist()">
-              💾 Save This List
             </button>
             <button class="btn btn-danger" style="font-size:12px" onclick="clearCustom()">
               Clear All
@@ -546,14 +556,7 @@ function initNav(activePage) {
               No saved watchlists yet. Build a custom list and save it!
             </div>
           </div>
-          <div class="new-wl-row" style="margin-top:8px">
-            <input type="text" id="new-wl-name" class="new-wl-input"
-                   placeholder="Give your watchlist a name e.g. 'My Top Picks'..."
-                   maxlength="40"/>
-            <button class="btn btn-primary" style="font-size:12px;white-space:nowrap" onclick="saveCustomWatchlist()">
-              + Save Current List
-            </button>
-          </div>
+          <div class="muted" style="font-size:12px;margin-top:10px">To create a new list: open <b>Search &amp; Add</b>, add stocks, type a name and press Save. Saving with an existing name asks before replacing it.</div>
         </div>
       </div>
     </div>
@@ -691,16 +694,17 @@ function initNav(activePage) {
 
     /* ── News badges + "what's new" strip ── */
     function newsBadge(sym) {
-      var n = EFNews.newCount(sym, "medium");
-      return n ? "<a href='news.html' title='"+n+" new announcement"+(n>1?"s":"")+" - open News' onclick='event.stopPropagation()'>"+n+"</a>" : "";
+      var n = EFNews.newCount(sym, "medium"), neg = n ? EFNews.newNegCount(sym) : 0;
+      return n ? "<a href='news.html' class='"+(neg?"neg":"")+"' title='"+n+" new announcement"+(n>1?"s":"")+(neg?" ("+neg+" tagged negative by AI)":"")+" - open News' onclick='event.stopPropagation()'>"+n+"</a>" : "";
     }
     function paintNewsBadges() {
       var total = 0, stocks = 0;
       document.querySelectorAll("#signals-body .nb").forEach(function(el){ el.innerHTML = newsBadge(el.dataset.nb); });
-      (window.__wlSymbols || []).forEach(function(s){ var n = EFNews.newCount(s, "medium"); if (n) { total += n; stocks++; } });
+      var negStocks = [];
+      (window.__wlSymbols || []).forEach(function(s){ var n = EFNews.newCount(s, "medium"); if (n) { total += n; stocks++; } if (EFNews.newNegCount(s)) negStocks.push(s.replace(/\.(NS|BO)$/, "")); });
       var strip = document.getElementById("news-strip");
       if (!strip) return;
-      if (total) { strip.style.display = "block"; strip.innerHTML = "&#9679; <b>"+total+" new announcement"+(total>1?"s":"")+"</b> across "+stocks+" stock"+(stocks>1?"s":"")+" in your watchlist <a href='news.html'>View news &rarr;</a>"; }
+      if (total) { strip.style.display = "block"; strip.innerHTML = "&#9679; <b>"+total+" new announcement"+(total>1?"s":"")+"</b> across "+stocks+" stock"+(stocks>1?"s":"")+" in your watchlist"+(negStocks.length?" &middot; <b style='color:var(--red)'>negative: "+negStocks.slice(0,6).map(function(x){return x.replace(/[<>&\"']/g,"");}).join(", ")+(negStocks.length>6?" +"+(negStocks.length-6):"")+"</b>":"")+" <a href='news.html'>View news &rarr;</a>"; }
       else strip.style.display = "none";
     }
     var _newsRun = 0;
@@ -1265,8 +1269,33 @@ function initNav(activePage) {
       indexStocks:  [],         // stocks from index tab
       customStocks: [],         // stocks from search/custom tab
       activeTab:    "indices",  // current tab
-      activeListName: "Custom"  // display name
+      activeListName: "Custom", // display name
+      customName: ""            // name typed for the custom list
     };
+    var NAME_MAX = 40;
+    /* trim, collapse spaces, strip control characters */
+    function cleanListName(n) { return String(n||"").replace(/<[^>]*>/g, "").replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, NAME_MAX); }
+    function findListByName(lists, name) {
+      var k = name.toLowerCase();
+      for (var i = 0; i < lists.length; i++) if (lists[i].name.toLowerCase() === k) return i;
+      return -1;
+    }
+    /* The list that is running becomes the account's default, so the News page and the next visit follow it */
+    function persistActiveList(name, stocks) {
+      try { _store.set("evenflow_active_wl", JSON.stringify({ name: name, stocks: stocks.join(",") })); } catch(e) {}
+      try {
+        var s = getSession(); if (!s) return;
+        var users = getUsers();
+        for (var i = 0; i < users.length; i++) if (users[i].id === s.id) { users[i].watchlist = stocks.join(","); break; }
+        saveUsers(users);
+        s.watchlist = stocks.join(",");
+        _store.set("evenflow_session", JSON.stringify(s));
+      } catch(e) {}
+    }
+    function setNameField(name) {
+      var el = document.getElementById("custom-wl-name"); if (el) el.value = name || "";
+      wlState.customName = name || "";
+    }
 
     /* ── Saved watchlists (persisted) ────────────────────────── */
     var WL_STORAGE_KEY = "evenflow_saved_watchlists";
@@ -1405,6 +1434,8 @@ function initNav(activePage) {
     }
 
     function showSuggestions(query) {
+      var inp = document.getElementById("stock-search");
+      if (!inp || inp.value.trim() !== query.trim()) return;      /* stale: the field changed or was cleared (e.g. Enter was pressed) */
       var q = query.toLowerCase().trim(), qs = q.replace(/\.ns$/, "");
       var drop = document.getElementById("suggest-drop");
       suggestHighlight = -1;
@@ -1441,6 +1472,7 @@ function initNav(activePage) {
     }
 
     function closeSuggest() {
+      clearTimeout(searchDebounce);
       document.getElementById("suggest-drop").classList.remove("open");
       suggestHighlight = -1;
     }
@@ -1464,6 +1496,8 @@ function initNav(activePage) {
 
     function clearCustom() {
       wlState.customStocks = [];
+      setNameField("");
+      wlState.activeListName = "Custom";
       renderCustomChips();
     }
 
@@ -1492,10 +1526,11 @@ function initNav(activePage) {
       var stocks = source==="index" ? wlState.indexStocks : wlState.customStocks;
       if (!stocks.length) { showToastWL("Add some stocks first!", "warn"); return; }
       document.getElementById("watchlist-input").value = stocks.join(",");
-      document.getElementById("wl-run-name").textContent =
-        source==="index" ? wlState.activeListName : "Custom List ("+stocks.length+" stocks)";
-      document.getElementById("wl-active-label").textContent =
-        source==="index" ? wlState.activeListName : "Custom";
+      var runName = source==="index" ? wlState.activeListName
+                   : (cleanListName((document.getElementById("custom-wl-name")||{}).value) || "Unnamed list");
+      document.getElementById("wl-run-name").textContent = runName + " (" + stocks.length + " stocks)";
+      document.getElementById("wl-active-label").textContent = runName;
+      persistActiveList(runName, stocks);
       updateWLCounts();
       /* Close panel and fire signals */
       document.getElementById("wl-panel").classList.remove("open");
@@ -1506,49 +1541,48 @@ function initNav(activePage) {
     /* ── Save watchlist ───────────────────────────────────────── */
     function saveCustomWatchlist() {
       var stocks = wlState.customStocks;
-      if (!stocks.length) { showToastWL("Add stocks to save!", "warn"); return; }
-      var nameInput = document.getElementById("new-wl-name");
-      var name = (nameInput && nameInput.value.trim()) || "My Watchlist " + new Date().toLocaleDateString("en-IN");
-      var lists = getSavedWatchlists();
-      var existing = lists.findIndex(function(l){ return l.name===name; });
+      var nameInput = document.getElementById("custom-wl-name"), hint = document.getElementById("wl-name-hint");
+      var name = cleanListName(nameInput && nameInput.value);
+      if (!stocks.length) { showToastWL("Add some stocks first", "warn"); return; }
+      if (!name) {
+        showToastWL("Give your watchlist a name first", "warn");
+        if (hint) { hint.style.color = "var(--red)"; hint.textContent = "A name is required, e.g. \"My Top Picks\"."; }
+        if (nameInput) nameInput.focus();
+        return;
+      }
+      if (hint) { hint.style.color = ""; hint.textContent = "Give it a name, then Save. Saved lists appear under \"Saved Lists\"."; }
+      var lists = getSavedWatchlists(), existing = findListByName(lists, name);
       if (existing !== -1) {
-        lists[existing] = { name:name, stocks:stocks, saved: new Date().toISOString() };
+        if (!confirm("A watchlist named \"" + lists[existing].name + "\" already exists (" + lists[existing].stocks.length + " stocks).\n\nReplace it with this list (" + stocks.length + " stocks)?")) return;
+        lists[existing] = { name: name, stocks: stocks.slice(), saved: new Date().toISOString() };
       } else {
-        lists.push({ name:name, stocks:stocks, saved: new Date().toISOString() });
+        lists.push({ name: name, stocks: stocks.slice(), saved: new Date().toISOString() });
       }
       setSavedWatchlists(lists);
-      if (nameInput) nameInput.value = "";
+      wlState.activeListName = name; wlState.customName = name;
       renderSavedLists();
-      showToastWL("Saved: " + name, "ok");
-      /* Also persist to user profile */
-      try {
-        var s = getSession(); if (s) {
-          var users = getUsers();
-          for (var i=0;i<users.length;i++){
-            if(users[i].id===s.id){ users[i].watchlist=stocks.join(","); break; }
-          }
-          saveUsers(users);
-          s.watchlist = stocks.join(",");
-          _store.set("evenflow_session", JSON.stringify(s));
-        }
-      } catch(e) {}
+      showToastWL("Saved \"" + name + "\" (" + stocks.length + " stocks)", "ok");
+      persistActiveList(name, stocks);
     }
 
     function renderSavedLists() {
       var lists = getSavedWatchlists();
       var el    = document.getElementById("saved-wl-list");
       if (!lists.length) {
-        el.innerHTML = "<div style='text-align:center;padding:24px;color:var(--txt-dim);font-size:12px'>No saved watchlists yet.</div>";
+        el.innerHTML = "<div style='text-align:center;padding:24px;color:var(--txt-dim);font-size:12px'>No saved watchlists yet. Build one in Search &amp; Add and give it a name.</div>";
         return;
       }
       el.innerHTML = lists.map(function(l, i) {
-        return "<div class='saved-wl-item'>"+
-          "<div>"+
-            "<div class='saved-wl-name'>"+escHtml(l.name)+"</div>"+
-            "<div class='saved-wl-stocks'>"+l.stocks.map(function(s){return s.replace(".NS","");}).join(", ")+"</div>"+
+        var active = l.name === wlState.activeListName ? " active-wl" : "";
+        return "<div class='saved-wl-item"+active+"'>"+
+          "<div style='min-width:0'>"+
+            "<div class='saved-wl-name'>"+escHtml(l.name)+" <span class='muted' style='font-weight:400'>· "+l.stocks.length+" stocks</span></div>"+
+            "<div class='saved-wl-stocks'>"+escHtml(l.stocks.map(function(s){return s.replace(".NS","");}).join(", "))+"</div>"+
           "</div>"+
           "<div class='saved-wl-actions'>"+
-            "<button class='wl-action-btn load' onclick='loadSavedWL("+i+")'>Load</button>"+
+            "<button class='wl-action-btn load' onclick='runSavedWL("+i+")'>Run</button>"+
+            "<button class='wl-action-btn' onclick='loadSavedWL("+i+")'>Edit</button>"+
+            "<button class='wl-action-btn' onclick='renameSavedWL("+i+")'>Rename</button>"+
             "<button class='wl-action-btn delete' onclick='deleteSavedWL("+i+")'>Delete</button>"+
           "</div>"+
         "</div>";
@@ -1560,6 +1594,7 @@ function initNav(activePage) {
       if (!lists[idx]) return;
       wlState.customStocks   = lists[idx].stocks.slice();
       wlState.activeListName = lists[idx].name;
+      setNameField(lists[idx].name);
       renderCustomChips();
       document.getElementById("wl-active-label").textContent = lists[idx].name;
       /* Switch to search tab to show chips */
@@ -1568,8 +1603,34 @@ function initNav(activePage) {
       showToastWL("Loaded: "+lists[idx].name, "ok");
     }
 
+    function runSavedWL(idx) {
+      var lists = getSavedWatchlists(); if (!lists[idx]) return;
+      wlState.customStocks = lists[idx].stocks.slice(); wlState.activeListName = lists[idx].name;
+      setNameField(lists[idx].name); renderCustomChips();
+      applyWatchlist("custom");
+    }
+
+    function renameSavedWL(idx) {
+      var lists = getSavedWatchlists(); if (!lists[idx]) return;
+      var input = prompt("Rename watchlist:", lists[idx].name);
+      if (input === null) return;
+      var name = cleanListName(input);
+      if (!name) { showToastWL("Name can't be empty", "warn"); return; }
+      var clash = findListByName(lists, name);
+      if (clash !== -1 && clash !== idx) { showToastWL("A list named \"" + lists[clash].name + "\" already exists", "warn"); return; }
+      var old = lists[idx].name;
+      lists[idx].name = name; setSavedWatchlists(lists);
+      if (wlState.activeListName === old) {
+        wlState.activeListName = name; setNameField(name);
+        var rn = document.getElementById("wl-run-name"); if (rn && rn.textContent.indexOf(old) === 0) rn.textContent = rn.textContent.replace(old, name);
+        document.getElementById("wl-active-label").textContent = name;
+      }
+      renderSavedLists(); showToastWL("Renamed to \"" + name + "\"", "ok");
+    }
+
     function deleteSavedWL(idx) {
       var lists = getSavedWatchlists();
+      if (!lists[idx] || !confirm("Delete watchlist \"" + lists[idx].name + "\"?")) return;
       lists.splice(idx, 1);
       setSavedWatchlists(lists);
       renderSavedLists();
@@ -1577,7 +1638,7 @@ function initNav(activePage) {
 
     /* ── Helpers ──────────────────────────────────────────────── */
     function updateWLCounts() {
-      var active = wlState.activeTab==="index"
+      var active = wlState.activeTab==="indices"
         ? wlState.indexStocks.length
         : wlState.customStocks.length;
       var current = document.getElementById("watchlist-input").value.split(",").filter(Boolean).length;
@@ -1608,7 +1669,14 @@ function initNav(activePage) {
         wlState.customStocks = syms;
         renderCustomChips();
         document.getElementById("watchlist-input").value = session.watchlist;
-        document.getElementById("wl-run-name").textContent = "Last saved watchlist";
+        var active = null; try { active = JSON.parse(_store.get("evenflow_active_wl") || "null"); } catch(e) {}
+        if (active && active.name && active.stocks === session.watchlist) {
+          wlState.activeListName = active.name; setNameField(active.name);
+          document.getElementById("wl-run-name").textContent = active.name + " (" + syms.length + " stocks)";
+          document.getElementById("wl-active-label").textContent = active.name;
+        } else {
+          document.getElementById("wl-run-name").textContent = "Last saved watchlist (" + syms.length + " stocks)";
+        }
         updateWLCounts();
       }
 

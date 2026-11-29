@@ -226,6 +226,7 @@ var PAGE_META = {
   "dashboard": { label: "Dashboard", href: "index.html",   parent: null },
   "research":  { label: "Research",  href: "research.html", parent: "dashboard" },
   "news":      { label: "News",      href: "news.html",     parent: "dashboard" },
+  "portfolio": { label: "Portfolio", href: "portfolio.html", parent: "dashboard" },
   "alerts":    { label: "Alerts",    href: "alerts.html",  parent: "dashboard" },
   "profile":   { label: "Profile",   href: "profile.html", parent: "dashboard" },
   "admin":     { label: "Admin",     href: "admin.html",   parent: "dashboard" }
@@ -381,6 +382,7 @@ function initNav(activePage) {
     { href: "index.html",   label: "Dashboard", id: "dashboard" },
     { href: "research.html", label: "Research",  id: "research"  },
     { href: "news.html",     label: "News",      id: "news"      },
+    { href: "portfolio.html", label: "Portfolio", id: "portfolio" },
     { href: "alerts.html",  label: "Alerts",    id: "alerts"    },
     { href: "profile.html", label: "Profile",   id: "profile"   }
   ];

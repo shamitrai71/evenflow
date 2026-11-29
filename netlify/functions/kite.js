@@ -4,6 +4,7 @@
  *
  *  GET  ?action=login-url                      -> { url }
  *  GET  ?action=session&request_token=XXX      -> { access_token }   (valid until ~6 AM IST next day)
+ *  POST ?action=holdings body {token}          -> { holdings:[{symbol,exchange,qty,avg,last,close,pnl,dayPct,isin}], fetchedAt }
  *  POST ?action=data   body {token, symbols:["INFY.NS",...], days?:400}
  *                                              -> { data: {SYM:{candles,price,prevClose}}, errors:{SYM:msg} }
  *
@@ -53,6 +54,26 @@ exports.handler = async (event) => {
       const d = await r.json();
       if (!r.ok || d.status !== "success") return json(502, { error: d.message || "Session failed" });
       return json(200, { access_token: d.data.access_token });
+    }
+
+    if (q.action === "holdings") {
+      if (event.httpMethod !== "POST") return json(405, { error: "POST only" });
+      const b = JSON.parse(event.body || "{}");
+      if (!b.token) return json(401, { error: "Kite access token missing - log in again" });
+      const r = await fetch(KITE + "/portfolio/holdings", { headers: { "X-Kite-Version": "3", Authorization: "token " + key + ":" + b.token } });
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 403 || (d && d.error_type === "TokenException")) return json(401, { error: "Kite session expired - log in again" });
+      if (!r.ok || d.status !== "success") return json(502, { error: d.message || "Holdings HTTP " + r.status });
+      const holdings = (d.data || []).map((h) => {
+        const qty = (Number(h.quantity) || 0) + (Number(h.t1_quantity) || 0) + (Number(h.collateral_quantity) || 0);
+        return {
+          symbol: String(h.tradingsymbol || "").replace(/-[A-Z]{1,2}$/, ""),   // strip series suffixes like -BE
+          exchange: h.exchange, isin: h.isin, qty,
+          avg: Number(h.average_price) || 0, last: Number(h.last_price) || 0, close: Number(h.close_price) || 0,
+          pnl: Number(h.pnl) || 0, dayPct: Number(h.day_change_percentage) || 0
+        };
+      }).filter((h) => h.qty > 0 && /^[A-Z0-9&_-]{1,25}$/i.test(h.symbol));
+      return json(200, { holdings, fetchedAt: new Date().toISOString() });
     }
 
     if (q.action === "data") {

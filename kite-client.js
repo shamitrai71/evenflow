@@ -63,6 +63,14 @@
     } catch (e) { group.forEach(function (g) { g.reject(e); }); }
   }
 
-  root.EFKite = { token: token, enabled: enabled, setEnabled: setEnabled, connect: connect, completeLogin: completeLogin,
+  async function holdings() {
+    var r = await fetch(FN + "?action=holdings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: token() }) });
+    var d = await r.json();
+    if (r.status === 401) { disconnect(); var e = new Error("Kite session expired - connect again"); e.kiteAuth = true; throw e; }
+    if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+    return d;
+  }
+
+  root.EFKite = { holdings: holdings, token: token, enabled: enabled, setEnabled: setEnabled, connect: connect, completeLogin: completeLogin,
                   disconnect: disconnect, fetchOne: fetchOne };
 })(window);

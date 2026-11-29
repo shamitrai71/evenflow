@@ -7,7 +7,8 @@
   <link rel="stylesheet" href="styles.css"/>
   <style>
   </style>
-  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
+  <link rel="icon" type="image/png" href="assets/favicon.png"/>
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png"/>
   <script>
 /**
  * evenflow — auth.js  v4
@@ -237,6 +238,7 @@ var PAGE_META = {
   "dashboard": { label: "Dashboard", href: "index.html",   parent: null },
   "research":  { label: "Research",  href: "research.html", parent: "dashboard" },
   "news":      { label: "News",      href: "news.html",     parent: "dashboard" },
+  "portfolio": { label: "Portfolio", href: "portfolio.html", parent: "dashboard" },
   "alerts":    { label: "Alerts",    href: "alerts.html",  parent: "dashboard" },
   "profile":   { label: "Profile",   href: "profile.html", parent: "dashboard" },
   "admin":     { label: "Admin",     href: "admin.html",   parent: "dashboard" }
@@ -392,6 +394,7 @@ function initNav(activePage) {
     { href: "index.html",   label: "Dashboard", id: "dashboard" },
     { href: "research.html", label: "Research",  id: "research"  },
     { href: "news.html",     label: "News",      id: "news"      },
+    { href: "portfolio.html", label: "Portfolio", id: "portfolio" },
     { href: "alerts.html",  label: "Alerts",    id: "alerts"    },
     { href: "profile.html", label: "Profile",   id: "profile"   }
   ];
@@ -419,7 +422,7 @@ function initNav(activePage) {
 <body>
 <nav class="navbar">
   <div class="nav-left">
-    <img src="assets/logo.svg" class="logo-small" alt="evenflow" onerror="this.style.display='none'"/>
+    <img src="assets/logo-mark.png" class="logo-small" alt="evenflow" onerror="this.style.display='none'"/>
     <span class="nav-brand">EVENFLOW</span>
   </div>
   <div class="nav-right"></div>

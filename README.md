@@ -65,3 +65,31 @@ Without the backend the dashboard shows a friendly offline message.
 - All auth is localStorage-based (client-side demo mode)
 - Super admin credentials are hardcoded and self-heal on every load
 - For production: swap auth.js logic for Netlify Identity or Supabase Auth
+
+
+## Portfolio (Zerodha holdings)
+
+`portfolio.html` shows your Zerodha holdings with Evenflow ratings. It uses the same Kite login as the dashboard (no new env vars) via the `holdings` action of `netlify/functions/kite.js`, which calls Kite's `/portfolio/holdings`.
+
+- Holdings are stored only in this browser (`localStorage` key `evenflow_holdings`) and are never sent to an Evenflow server. "Clear from this browser" removes them.
+- The Kite session expires about 6 AM IST; the last snapshot stays visible and you reconnect to refresh.
+- Shows value, P&L, day change, weight, overall/tech/fund score, a value-weighted portfolio score and "Worth a look" flags (SELL-rated large positions, concentration, deep losses, low management score).
+- "Use as watchlist" saves the holdings as a watchlist named "Zerodha holdings" so the Dashboard and News follow it.
+- Written against the Kite Connect v3 docs; not run against a live account in development.
+
+
+## AI news summaries
+
+On the News page, **✨ AI summaries** adds a one-line summary and a Positive / Negative / Neutral tag to each key event (importance "high") in the chosen period, and the **sentiment** filter lets you show only negative or positive items.
+
+- Backend: `netlify/functions/summarize-news.js`, using the same env vars as call analysis (`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, optional `EVENFLOW_LLM_MODEL` and `EVENFLOW_ACCESS_KEY`). Up to 15 items per model call and 45 per click.
+- It runs only when you click, so you control the cost. Results are cached per item in this browser (`evenflow_news_ai`, latest 800), so each item is summarised once.
+- The model sees only the headline or filing subject, not the full document. Vague headlines are tagged Neutral and say so.
+
+### Sentiment on the Dashboard and Portfolio
+
+Once key events have been tagged on the News page, the tags show up elsewhere:
+
+- **Dashboard:** a news badge turns red when any new announcement for that stock is tagged negative, and the "what's new" strip lists the affected stocks.
+- **Portfolio:** a "News (7d)" column counts negative and positive key events per holding (and how many are still untagged), and holdings of 3% or more with a negative key event get a "Worth a look" flag.
+- Tags are read from the browser cache only; nothing is summarised automatically, so no AI cost is incurred on these pages.

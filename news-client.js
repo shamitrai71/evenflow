@@ -5,7 +5,7 @@
  */
 (function (root) {
   "use strict";
-  var CK = "evenflow_news_cache", SK = "evenflow_news_seen", BK = "evenflow_bse_codes", NK = "evenflow_names", TTL = 30 * 60 * 1000;
+  var AK = "evenflow_news_ai", CK = "evenflow_news_cache", SK = "evenflow_news_seen", BK = "evenflow_bse_codes", NK = "evenflow_names", TTL = 30 * 60 * 1000;
   var mem = {};
   function get(k) { try { var v = localStorage.getItem(k); return v == null ? (mem[k] || null) : v; } catch (e) { return mem[k] || null; } }
   function set(k, v) { mem[k] = v; try { localStorage.setItem(k, v); } catch (e) {} }
@@ -74,6 +74,22 @@
     return itemsFor(sym).filter(function (x) { return RANK[x.importance] >= min && isNew(x, since); }).length;
   }
 
+  /** key-event tally for one stock over the last `days`: {key, neg, pos, unsummarised, negItems} (sentiment only for items already summarised) */
+  function sentimentSummary(sym, days) {
+    var cut = Date.now() - (days || 7) * 864e5, r = { key: 0, neg: 0, pos: 0, unsummarised: 0, negItems: [] };
+    itemsFor(sym).forEach(function (x) {
+      if (RANK[x.importance] < 3 || new Date(x.time).getTime() < cut) return;
+      r.key++; var t = sentimentOf(x);
+      if (t === "NEGATIVE") { r.neg++; r.negItems.push(x); } else if (t === "POSITIVE") r.pos++; else if (!t) r.unsummarised++;
+    });
+    return r;
+  }
+  /** number of NEW (unseen) medium+ items for a stock that the AI tagged negative */
+  function newNegCount(sym) {
+    var since = seenAt(sym);
+    return itemsFor(sym).filter(function (x) { return RANK[x.importance] >= 2 && isNew(x, since) && sentimentOf(x) === "NEGATIVE"; }).length;
+  }
+
   /* ── rendering ── */
   function safeUrl(u) { return /^https?:\/\//i.test(u || "") ? u : "#"; }
   var DAYFMT = { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" };
@@ -84,6 +100,39 @@
     return k === today ? "Today · " + base : k === yest ? "Yesterday · " + base : base;
   }
   function timeLabel(iso) { return new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }); }
+
+  /* ── AI one-line summary + sentiment (headline-based; cached per item id in this browser) ── */
+  var AI_KEEP = 800, AI_BATCH = 15;
+  function aiFor(id) { return obj(AK)[id] || null; }
+  function saveAi(results) {
+    var m = obj(AK), now = Date.now();
+    Object.keys(results).forEach(function (id) { m[id] = { s: results[id].summary, t: results[id].sentiment, at: now }; });
+    var keys = Object.keys(m);
+    if (keys.length > AI_KEEP) keys.sort(function (a, b) { return m[a].at - m[b].at; }).slice(0, keys.length - AI_KEEP).forEach(function (k) { delete m[k]; });
+    set(AK, JSON.stringify(m));
+  }
+  /** items: [{id, symbol, source, category, title, time}] (those already summarised are skipped).
+   *  opts.onProgress(done,total). Returns {done, failed, error?, unavailable?} */
+  async function summarize(items, opts) {
+    opts = opts || {};
+    var todo = items.filter(function (it) { return it.id && !aiFor(it.id); }), done = 0, failed = 0, err = null;
+    var key = ""; try { key = localStorage.getItem("evenflow_access_key") || ""; } catch (e) {}
+    for (var i = 0; i < todo.length; i += AI_BATCH) {
+      var group = todo.slice(i, i + AI_BATCH);
+      try {
+        var headers = { "Content-Type": "application/json" }; if (key) headers["x-evenflow-key"] = key;
+        var r = await fetch("/.netlify/functions/summarize-news", { method: "POST", headers: headers, body: JSON.stringify({ items: group.map(function (g) {
+          return { id: g.id, symbol: g.symbol, company: nameFor(g.symbol), source: g.source, category: g.category, title: g.title, time: g.time }; }) }) });
+        var d = await r.json().catch(function () { return {}; });
+        if (!r.ok) { err = d.error || "HTTP " + r.status; failed += todo.length - i; break; }
+        saveAi(d.results || {});
+        var got = Object.keys(d.results || {}).length; done += got; failed += group.length - got;
+      } catch (e) { err = e.message || String(e); failed += todo.length - i; break; }
+      if (opts.onProgress) opts.onProgress(Math.min(i + AI_BATCH, todo.length), todo.length);
+    }
+    return { done: done, failed: failed, error: err, requested: todo.length };
+  }
+  function sentimentOf(it) { var a = aiFor(it.id); return a ? a.t : null; }
 
   /** items: [{symbol?, ...item}]; opts: {showSymbol, seenMap:{sym:iso|null}} */
   function renderItems(items, opts) {
@@ -102,15 +151,22 @@
             (it.tags || []).map(function (t) { return "<span class='news-tag'>" + esc(t) + "</span>"; }).join("") +
           "</div>" +
           "<a class='news-title' href='" + esc(safeUrl(it.url)) + "' target='_blank' rel='noopener noreferrer'>" + esc(it.title) + "</a>" +
+          aiLine(it) +
           "<div class='news-meta'>" + esc(it.source) + (it.category && it.category !== it.source ? " · " + esc(it.category) : "") + "</div>" +
         "</div></div>";
     });
     return out;
   }
+  function aiLine(it) {
+    var a = aiFor(it.id); if (!a) return "";
+    var cls = a.t === "POSITIVE" ? "pos" : a.t === "NEGATIVE" ? "neg" : "neu", ic = a.t === "POSITIVE" ? "&#9650; Positive" : a.t === "NEGATIVE" ? "&#9660; Negative" : "&#9679; Neutral";
+    return "<div class='news-ai'><span class='ai-tag " + cls + "'>" + ic + "</span> " + esc(a.s) + "</div>";
+  }
   /** apply filters. f: {days, minImp: 'high'|'medium'|'low', sources:{BSE:true,...}} */
   function filter(items, f) {
     var cut = Date.now() - (f.days || 7) * 864e5, min = RANK[f.minImp || "medium"];
-    return items.filter(function (x) { return new Date(x.time).getTime() >= cut && RANK[x.importance] >= min && (!f.sources || f.sources[x.source] !== false); })
+    return items.filter(function (x) { return new Date(x.time).getTime() >= cut && RANK[x.importance] >= min && (!f.sources || f.sources[x.source] !== false) &&
+      (!f.sentiment || f.sentiment === "all" || sentimentOf(x) === f.sentiment); })
                 .sort(function (a, b) { return a.time < b.time ? 1 : -1; });
   }
   function warningsFor(syms) {
@@ -121,5 +177,5 @@
 
   root.EFNews = { norm: norm, saveNames: saveNames, nameFor: nameFor, bseCode: bseCode, setBseCode: setBseCode, cached: cached, itemsFor: itemsFor,
     fetchFor: fetchFor, prefetch: prefetch, seenAt: seenAt, markSeen: markSeen, markAllSeen: markAllSeen, isNew: isNew, newCount: newCount,
-    renderItems: renderItems, filter: filter, warningsFor: warningsFor, esc: esc };
+    renderItems: renderItems, aiFor: aiFor, summarize: summarize, sentimentOf: sentimentOf, sentimentSummary: sentimentSummary, newNegCount: newNegCount, filter: filter, warningsFor: warningsFor, esc: esc };
 })(window);

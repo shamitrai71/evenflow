@@ -5,14 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>News &amp; Filings — evenflow</title>
   <link rel="stylesheet" href="styles.css"/>
-  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
+  <link rel="icon" type="image/png" href="assets/favicon.png"/>
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png"/>
   <script src="auth.js"></script>
   <script src="news-client.js"></script>
 </head>
 <body>
 <nav class="navbar">
   <div class="nav-left">
-    <img src="assets/logo.svg" class="logo-small" alt="evenflow" onerror="this.style.display='none'"/>
+    <img src="assets/logo-mark.png" class="logo-small" alt="evenflow" onerror="this.style.display='none'"/>
     <span class="nav-brand">EVENFLOW</span>
   </div>
   <div class="nav-right"></div>
@@ -35,7 +36,11 @@
       <label class="news-chk"><input type="checkbox" id="s-BSE" checked onchange="render()"/> BSE</label>
       <label class="news-chk"><input type="checkbox" id="s-NSE" checked onchange="render()"/> NSE</label>
       <label class="news-chk"><input type="checkbox" id="s-News" checked onchange="render()"/> News</label>
+      <select id="f-sent" class="field-input" onchange="render()" title="Needs AI summaries">
+        <option value="all">Any sentiment</option><option value="NEGATIVE">Negative only</option><option value="POSITIVE">Positive only</option><option value="NEUTRAL">Neutral only</option>
+      </select>
       <span style="flex:1"></span>
+      <button class="btn" id="btn-ai" onclick="runAi()" title="One-line summary and positive/negative tag for key events">✨ AI summaries</button>
       <button class="btn" onclick="markAll()">Mark all as seen</button>
       <button class="btn btn-primary" id="refresh" onclick="load(true)">↺ Refresh</button>
     </div>
@@ -43,7 +48,7 @@
     <div id="warn"></div>
     <div id="list"></div>
   </div>
-  <p class="disc">Filings come from BSE and NSE public web endpoints and headlines from Google News, all fetched on demand and cached in this browser for 30 minutes. These are unofficial, best-effort sources: they can be delayed, incomplete or temporarily unavailable. Open the linked filing to confirm anything you act on.</p>
+  <p class="disc">Filings come from BSE and NSE public web endpoints and headlines from Google News, all fetched on demand and cached in this browser for 30 minutes. These are unofficial, best-effort sources: they can be delayed, incomplete or temporarily unavailable. Open the linked filing to confirm anything you act on. AI summaries and Positive/Negative tags are generated from the headline or filing subject only, not the full document, so treat them as a quick triage and open the item before acting.</p>
 </div>
 
 <script>
@@ -59,7 +64,7 @@
   function render() {
     var all = [];
     SYMS.forEach(function (s) { EFNews.itemsFor(s).forEach(function (it) { all.push(Object.assign({ symbol: s }, it)); }); });
-    var f = { days: +$("f-days").value, minImp: $("f-imp").value, sources: { BSE: $("s-BSE").checked, NSE: $("s-NSE").checked, News: $("s-News").checked } };
+    var f = { sentiment: $("f-sent").value, days: +$("f-days").value, minImp: $("f-imp").value, sources: { BSE: $("s-BSE").checked, NSE: $("s-NSE").checked, News: $("s-News").checked } };
     var items = EFNews.filter(all, f);
     $("list").innerHTML = EFNews.renderItems(items, { showSymbol: true, seenMap: SEEN_SNAP });
     var w = EFNews.warningsFor(SYMS), keys = Object.keys(w);
@@ -76,6 +81,21 @@
     $("status").innerHTML = r.fatal ? "<span style='color:var(--red)'>" + EFNews.esc(r.fatal.message) + "</span>"
       : "Updated " + new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) + " · " + r.done + " stocks" + (r.errors ? " · " + r.errors + " failed" : "") +
         (TRIMMED ? " · showing the first " + MAXSYMS + " of your watchlist" : "");
+  }
+  function keyItems() {
+    var all = [];
+    SYMS.forEach(function (s) { EFNews.itemsFor(s).forEach(function (it) { all.push(Object.assign({ symbol: s }, it)); }); });
+    return EFNews.filter(all, { days: +$("f-days").value, minImp: "high", sources: { BSE: $("s-BSE").checked, NSE: $("s-NSE").checked, News: $("s-News").checked } });
+  }
+  async function runAi() {
+    var items = keyItems(), todo = items.filter(function (i) { return !EFNews.aiFor(i.id); }).slice(0, 45);
+    if (!items.length) { $("status").textContent = "No key events in this period to summarise."; return; }
+    if (!todo.length) { $("status").textContent = "All " + items.length + " key events already have summaries."; render(); return; }
+    $("btn-ai").disabled = true;
+    var r = await EFNews.summarize(todo, { onProgress: function (d, t) { $("status").textContent = "Summarising " + d + " of " + t + "…"; render(); } });
+    $("btn-ai").disabled = false; render();
+    $("status").innerHTML = r.error ? "<span style='color:var(--red)'>AI summaries unavailable: " + EFNews.esc(r.error) + "" + "</span>"
+      : "Summarised " + r.done + " key event" + (r.done === 1 ? "" : "s") + (r.failed ? " · " + r.failed + " could not be summarised" : "") + ". Based on headlines only.";
   }
   function markAll() { EFNews.markAllSeen(SYMS); SYMS.forEach(function (s) { SEEN_SNAP[s] = new Date().toISOString(); }); render(); }
   load(false);
