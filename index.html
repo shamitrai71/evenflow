@@ -576,6 +576,7 @@ function initNav(activePage) {
     </div>
 
 
+    <div class="heat-legend"><span><i class="lg g3"></i> Strong</span><span><i class="lg g1"></i> Favourable</span><span><i class="lg am"></i> Neutral</span><span><i class="lg r1"></i> Weak</span><span><i class="lg r3"></i> Poor</span><span><i class="lg flash-yes"></i> Breakout</span><small>Colours follow each factor's score in the Evenflow engine.</small></div>
     <div style="overflow-x:auto;-webkit-overflow-scrolling:touch">
     <table id="signals-table">
       <thead>
@@ -715,6 +716,22 @@ function initNav(activePage) {
       EFNews.prefetch(window.__wlSymbols, { max: 25, days: 14, onEach: function(){ if (run === _newsRun) paintNewsBadges(); } }).catch(function(){});
     }
 
+    /* ── Heat-map cells: every signal cell is tinted green / amber / red, strength 1-3 ── */
+    function td(cls, html, attr) { return "<td class='hc "+(cls||"n")+"' "+(attr||"")+">"+html+"</td>"; }
+    function byRatio(r) { return r>=.8?"g3":r>=.65?"g2":r>=.55?"g1":r>.4?"am":r>.25?"r1":r>.1?"r2":"r3"; }
+    function heatPts(s, k) { var f = s.factors && s.factors[k]; return f ? byRatio(f.pts/f.max) : "n"; }
+    function heatScore(v) { return v==null ? "n" : byRatio(v/100); }
+    function heatMom(m) { var a=Math.abs(m); var l=a<2?1:a<6?2:3; return (m>0?"g":m<0?"r":"n")+(m==0?"":l); }
+    function heatChg(c) { var a=Math.abs(c); var l=a<.5?1:a<2?2:3; return c>0?"g"+l:c<0?"r"+l:"n"; }
+    function heatTrend(s) {
+      var e = s.factors && s.factors.EMA ? s.factors.EMA.pts : null;
+      if (s.trend==="UP") return "g"+(e==null?2:e>=8?3:e>=5?2:1);
+      return "r"+(e==null?2:e<=2?3:e<=5?2:1);
+    }
+    function miniScoreTxt(v, title) {
+      if (v == null) return "<span style='color:var(--txt-muted)' title='" + title + "'>&mdash;</span>";
+      return "<span style='font-family:var(--font-mono);font-weight:700'>"+v+"</span>";
+    }
     /* ── Row HTML (shared by full render and live per-row updates) ── */
     function miniScore(v, title) {
       if (v == null) return "<span style='color:var(--txt-muted)' title='" + title + "'>&mdash;</span>";
@@ -726,17 +743,17 @@ function initNav(activePage) {
       var pctC = s.change_pct>0?"color:var(--green)":s.change_pct<0?"color:var(--red)":"";
       var w = s.weights ? "Weights: " + Object.keys(s.weights).map(function(k){return k+" "+s.weights[k]+"%";}).join(", ") : "";
       return "<td class='sym-cell'><a href='research.html?symbol="+encodeURIComponent(s.symbol)+"' class='sym-link' title='Open research' onclick='event.stopPropagation()'>"+s.symbol+"</a><span class='nb' data-nb='"+s.symbol+"'>"+newsBadge(s.symbol)+"</span></td>"+
-        "<td><span style='font-weight:600;color:var(--txt-bright)'>&#8377;"+s.price.toLocaleString("en-IN")+"</span><small style='"+pctC+"'>"+pct+"</small></td>"+
-        "<td class='"+(s.trend==="UP"?"up":"down")+"'>"+(s.trend==="UP"?"&#9650;":"&#9660;")+" "+s.trend+"</td>"+
-        "<td style='"+(s.momentum>0?"color:var(--green)":"color:var(--red)")+"'>"+(s.momentum>0?"+":"")+s.momentum+"%</td>"+
-        "<td><span style='font-family:var(--font-mono)'>"+s.rsi+"</span><small>"+s.rsi_label+"</small></td>"+
-        "<td>"+s.volume_ratio+"&times; <small>"+s.volume_label+"</small></td>"+
-        "<td class='"+(s.breakout==="YES"?"breakout-yes":"")+"'>"+s.breakout+"</td>"+
-        "<td>"+miniScore(s.tech_score,"")+"</td>"+
-        "<td>"+miniScore(s.fund_score,"No fundamentals yet - add them on the Research page")+"</td>"+
-        "<td>"+miniScore(s.mgmt_score,"No call analysis yet - add one on the Research page")+"</td>"+
-        "<td title='"+w+"'>"+scoreBar(s.overall)+"</td>"+
-        "<td><span class='badge "+sigClass(s.signal)+"'>"+s.signal+"</span></td>";
+        td(heatChg(s.change_pct), "<span style='font-weight:700'>&#8377;"+s.price.toLocaleString("en-IN")+"</span><small style='"+pctC+"'>"+pct+"</small>")+
+        td(heatTrend(s), (s.trend==="UP"?"&#9650;":"&#9660;")+" "+s.trend)+
+        td(heatMom(s.momentum), (s.momentum>0?"+":"")+s.momentum+"%")+
+        td(heatPts(s,"RSI"), "<span style='font-family:var(--font-mono)'>"+s.rsi+"</span><small>"+s.rsi_label+"</small>")+
+        td(heatPts(s,"Volume"), s.volume_ratio+"&times; <small>"+s.volume_label+"</small>")+
+        (s.breakout==="YES" ? td("flash-yes", "&#9650; YES") : td(heatPts(s,"Breakout"), "NO"))+
+        td(heatScore(s.tech_score), miniScoreTxt(s.tech_score,""))+
+        td(heatScore(s.fund_score), miniScoreTxt(s.fund_score,"No fundamentals yet - add them on the Research page"))+
+        td(heatScore(s.mgmt_score), miniScoreTxt(s.mgmt_score,"No call analysis yet - add one on the Research page"))+
+        td(heatScore(s.overall), scoreBar(s.overall), "title='"+w+"'")+
+        td(s.signal==="BUY"?"g3 sig":s.signal==="SELL"?"r3 sig":"am sig", "<span class='badge "+sigClass(s.signal)+"'>"+s.signal+"</span>");
     }
     function fireSignalAlert(s) {
       if (lastSignals[s.symbol] && lastSignals[s.symbol]!==s.signal && s.signal!=="HOLD") {
