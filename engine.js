@@ -294,7 +294,7 @@
       extras: {
         bollinger: bb, macd: macd(closes), adx: adx(c, 14), supertrend: supertrend(c, 10, 3),
         atr: (function () { var a = last(atrSeries(c, 14)); return a ? { value: r2(a), pct: r2(a / price * 100) } : null; })(),
-        obv_trend: obvTrend
+        obv_trend: obvTrend, volatility: volatility(closes), fib: fibSetup(c)
       }
     };
   }
@@ -435,7 +435,204 @@
     return { calls: list.slice().reverse(), consensus: consensus, ratings: ratings, quarters: quarters, staleBrokers: stale };
   }
 
+  /* ───────────── VOLATILITY (RiskMetrics EWMA) ─────────────
+   * sigma2[t] = L*sigma2[t-1] + (1-L)*r[t]^2 on daily log returns (L = 0.94). This is a GARCH(1,1) with omega = 0,
+   * alpha = 0.06, beta = 0.94 - not a fitted GARCH. It forecasts how large moves are likely to be, not their direction. */
+  function volatility(closes, lambda) {
+    var L = lambda || 0.94, n = closes.length;
+    if (n < 40) return null;
+    var r = [], i;
+    for (i = 1; i < n; i++) r.push(Math.log(closes[i] / closes[i - 1]));
+    var seed = r.slice(0, 20), m = seed.reduce(function (a, b) { return a + b; }, 0) / seed.length;
+    var v = seed.reduce(function (a, b) { return a + (b - m) * (b - m); }, 0) / (seed.length - 1), series = [];
+    for (i = 0; i < r.length; i++) { v = L * v + (1 - L) * r[i] * r[i]; series.push(Math.sqrt(v)); }
+    var cur = series[series.length - 1], hist = series.slice(-252);
+    var below = hist.filter(function (x) { return x <= cur; }).length, pct = Math.round(below / hist.length * 100);
+    var mean = r.reduce(function (a, b) { return a + b; }, 0) / r.length;
+    var lr = Math.sqrt(r.reduce(function (a, b) { return a + (b - mean) * (b - mean); }, 0) / (r.length - 1));
+    return {
+      daily_pct: r2(cur * 100), annual_pct: r2(cur * Math.sqrt(252) * 100), long_run_annual_pct: r2(lr * Math.sqrt(252) * 100),
+      ratio: r2(cur / lr), percentile: pct,
+      regime: pct >= 90 ? "HIGH" : pct >= 70 ? "ELEVATED" : pct >= 20 ? "NORMAL" : "CALM",
+      move_1d_pct: r2(cur * 100), move_5d_pct: r2(cur * Math.sqrt(5) * 100)
+    };
+  }
+
+  /* ───────────── MONTE CARLO (joint block bootstrap of daily returns) ─────────────
+   * assets: [{ symbol, weight, dates:[ISO], closes:[...] }]  (weights need not sum to 1; they are renormalised)
+   * Each simulated path draws blocks of consecutive historical days, the SAME days for every holding, so correlations,
+   * volatility clustering and fat tails in the history carry over. Buy-and-hold (no rebalancing).
+   * opts: { horizonDays, paths=2000, block=10, drift:"zero"|"history", seed, minDays=750, bandEvery=21 }
+   * Returns percentiles of terminal value (start = 100), drawdown stats and percentile bands over time. */
+  function mulberry32(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; var t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  function pctile(sorted, p) { var k = (sorted.length - 1) * p, f = Math.floor(k), c = Math.ceil(k); return sorted[f] + (sorted[c] - sorted[f]) * (k - f); }
+
+  function monteCarlo(assets, opts) {
+    opts = opts || {};
+    var H = opts.horizonDays || 252, N = opts.paths || 2000, B = Math.max(1, opts.block || 10), minDays = opts.minDays || 750,
+        every = opts.bandEvery || 21, rnd = mulberry32(opts.seed == null ? 12345 : opts.seed), zero = opts.drift !== "history";
+    var totalW = assets.reduce(function (a, x) { return a + (x.weight > 0 ? x.weight : 0); }, 0);
+    var ok = assets.filter(function (a) { return a.closes && a.closes.length >= minDays && a.weight > 0; });
+    var excluded = assets.filter(function (a) { return ok.indexOf(a) < 0; }).map(function (a) { return a.symbol; });
+    var okW = ok.reduce(function (a, x) { return a + x.weight; }, 0);
+    if (!ok.length || okW / totalW < 0.5) return { error: "Not enough price history (" + minDays + "+ sessions) for at least half of the portfolio by value.", excluded: excluded };
+
+    // common dates
+    var count = {}; ok.forEach(function (a) { a.dates.forEach(function (d) { count[d] = (count[d] || 0) + 1; }); });
+    var dates = Object.keys(count).filter(function (d) { return count[d] === ok.length; }).sort();
+    if (dates.length < minDays * 0.8) return { error: "Holdings share too little common history (" + dates.length + " sessions).", excluded: excluded };
+    var idx = ok.map(function (a) { var m = {}; a.dates.forEach(function (d, i) { m[d] = a.closes[i]; }); return m; });
+    var T = dates.length - 1, K = ok.length, R = [], k, t;
+    for (k = 0; k < K; k++) {
+      var row = new Float64Array(T), mean = 0;
+      for (t = 0; t < T; t++) { row[t] = idx[k][dates[t + 1]] / idx[k][dates[t]] - 1; mean += row[t]; }
+      mean /= T; if (zero) for (t = 0; t < T; t++) row[t] -= mean;
+      R.push(row);
+    }
+    var w = ok.map(function (a) { return a.weight / okW; });
+    var nb = Math.floor(H / every), term = new Float64Array(N), mdd = new Float64Array(N), cp = []; for (var q = 0; q < nb; q++) cp.push(new Float64Array(N));
+    var val = new Float64Array(K), day, p, peak, port, start, j;
+    for (p = 0; p < N; p++) {
+      for (k = 0; k < K; k++) val[k] = w[k] * 100;
+      peak = 100; var worst = 0; day = 0;
+      while (day < H) {
+        start = Math.floor(rnd() * T);
+        for (j = 0; j < B && day < H; j++, day++) {
+          var tt = (start + j) % T; port = 0;
+          for (k = 0; k < K; k++) { val[k] *= 1 + R[k][tt]; port += val[k]; }
+          if (port > peak) peak = port; else { var dd = port / peak - 1; if (dd < worst) worst = dd; }
+          if (day + 1 >= every && (day + 1) % every === 0 && (day + 1) / every <= nb) cp[(day + 1) / every - 1][p] = port;
+        }
+      }
+      port = 0; for (k = 0; k < K; k++) port += val[k];
+      term[p] = port; mdd[p] = worst;
+    }
+    var ts = Array.prototype.slice.call(term).sort(function (a, b) { return a - b; }), md = Array.prototype.slice.call(mdd).sort(function (a, b) { return a - b; });
+    var bands = cp.map(function (arr, i) { var s2 = Array.prototype.slice.call(arr).sort(function (a, b) { return a - b; });
+      return { day: (i + 1) * every, p5: r2(pctile(s2, .05)), p25: r2(pctile(s2, .25)), p50: r2(pctile(s2, .5)), p75: r2(pctile(s2, .75)), p95: r2(pctile(s2, .95)) }; });
+    function share(f) { var c = 0; for (var i = 0; i < ts.length; i++) if (f(ts[i])) c++; return Math.round(c / ts.length * 1000) / 10; }
+    return {
+      horizonDays: H, paths: N, block: B, drift: zero ? "zero" : "history", seed: opts.seed == null ? 12345 : opts.seed,
+      historyStart: dates[0], historyEnd: dates[dates.length - 1], historyDays: dates.length,
+      coveragePct: r2(okW / totalW * 100), excluded: excluded, included: ok.map(function (a) { return a.symbol; }),
+      terminal: { p5: r2(pctile(ts, .05)), p25: r2(pctile(ts, .25)), p50: r2(pctile(ts, .5)), p75: r2(pctile(ts, .75)), p95: r2(pctile(ts, .95)) },
+      probLossPct: share(function (v) { return v < 100; }), probLoss20Pct: share(function (v) { return v < 80; }), probLoss40Pct: share(function (v) { return v < 60; }),
+      drawdown: { median: r2(pctile(md, .5) * 100), worst5pct: r2(pctile(md, .05) * 100) },
+      bands: bands
+    };
+  }
+
+  /* ───────────── FIBONACCI EXTENSIONS (long side) ─────────────
+   * 1. Causal ATR-zigzag finds swing pivots: a leg is only "confirmed" once price has reversed by k x ATR from its extreme.
+   * 2. A setup is a rising swing A(low) -> B(high) -> C(higher low), with C confirmed and a retracement of 38.2%-78.6%.
+   * 3. Targets are projected from C: C + ratio x (B - A). Stop reference = C - 0.5 x ATR. Not part of any score. */
+  var FIB_RATIOS = [1.272, 1.618, 2.0, 2.618];
+  function zigzag(c, k, atr) {
+    var piv = [], n = c.length, dir = 0, ext = 0, extI = 0, hiI = 0, loI = 0, i;
+    for (i = 0; i < n; i++) {
+      var a = atr[i] != null ? atr[i] : null; if (a == null) continue;
+      var thr = k * a;
+      if (dir === 0) {
+        if (!hiI || c[i].high > c[hiI].high) hiI = i; if (!loI || c[i].low < c[loI].low) loI = i;
+        if (c[hiI].high - c[i].low >= thr && hiI < i) { piv.push({ i: hiI, p: c[hiI].high, t: "H", conf: i }); dir = -1; ext = c[i].low; extI = i; }
+        else if (c[i].high - c[loI].low >= thr && loI < i) { piv.push({ i: loI, p: c[loI].low, t: "L", conf: i }); dir = 1; ext = c[i].high; extI = i; }
+      } else if (dir === 1) {
+        if (c[i].high > ext) { ext = c[i].high; extI = i; }
+        else if (ext - c[i].low >= thr) { piv.push({ i: extI, p: ext, t: "H", conf: i }); dir = -1; ext = c[i].low; extI = i; }
+      } else {
+        if (c[i].low < ext) { ext = c[i].low; extI = i; }
+        else if (c[i].high - ext >= thr) { piv.push({ i: extI, p: ext, t: "L", conf: i }); dir = 1; ext = c[i].high; extI = i; }
+      }
+    }
+    return piv;
+  }
+  /** setup as known at bar t using only data up to t. pivots must come from zigzag over the same candles. */
+  function fibAt(c, piv, t, atrT, opts) {
+    var minLeg = (opts && opts.minLeg) || 6, ps = [], j;
+    for (j = 0; j < piv.length; j++) if (piv[j].conf <= t) ps.push(piv[j]);
+    if (ps.length < 3) return null;
+    var C = ps[ps.length - 1], B = ps[ps.length - 2], A = ps[ps.length - 3];
+    if (C.t !== "L" || B.t !== "H" || A.t !== "L") return null;
+    var leg = B.p - A.p; if (!(leg > 0) || C.p <= A.p) return null;
+    if (leg < minLeg * atrT) return null;
+    var retr = (B.p - C.p) / leg; if (retr < 0.382 || retr > 0.786) return null;
+    var price = c[t].close; if (price <= C.p) return null;          // setup is dead once price closes back under C
+    return { A: A, B: B, C: C, leg: leg, retr: retr };
+  }
+  function fibLevels(st, ratios) { return ratios.map(function (r) { return { ratio: r, price: st.C.p + r * st.leg }; }); }
+
+  function fibSetup(c, opts) {
+    opts = opts || {};
+    var n = c.length; if (n < 60) return null;
+    var atr = atrSeries(c, 14), k = opts.k || 3, t = n - 1, atrT = atr[t]; if (!atrT) return null;
+    var piv = zigzag(c, k, atr), st = fibAt(c, piv, t, atrT, opts);
+    if (!st) return { active: false, note: "No clean setup: needs a rising swing and a pullback of 38%-79% that has turned back up." };
+    var price = c[t].close, stop = st.C.p - 0.5 * atrT, risk = price - stop, hiSince = 0, i;
+    for (i = st.C.i + 1; i < n; i++) if (c[i].high > hiSince) hiSince = c[i].high;
+    var levels = fibLevels(st, FIB_RATIOS).map(function (l) {
+      var reached = hiSince >= l.price;
+      return { ratio: l.ratio, price: r2(l.price), pctFromPrice: r2((l.price / price - 1) * 100), reached: reached,
+               rr: !reached && risk > 0 ? r2((l.price - price) / risk) : null };
+    });
+    var near = null;
+    levels.forEach(function (l) { if (!l.reached && Math.abs(l.pctFromPrice) <= 1) near = l.ratio; });
+    return { active: true, price: r2(price), stop: r2(stop), riskPct: r2(risk / price * 100), retracePct: r2(st.retr * 100),
+             A: { price: r2(st.A.p), date: c[st.A.i].time }, B: { price: r2(st.B.p), date: c[st.B.i].time }, C: { price: r2(st.C.p), date: c[st.C.i].time },
+             levels: levels, near: near, nextTarget: levels.filter(function (l) { return !l.reached; })[0] || null,
+             allReached: levels.every(function (l) { return l.reached; }) };
+  }
+
+  /** Walk-forward: at every bar use only past data; when a new setup first appears, enter at that close, stop = C - 0.5 ATR.
+   *  For each ratio record whether the target was hit before the stop (same-bar = stop first, the cautious call) within maxBars. */
+  var BT_RATIOS = [1.0, 1.1, 1.2, 1.272, 1.4, 1.5, 1.618, 1.8, 1.9, 2.0, 2.2, 2.4, 2.618, 3.0];
+  function fibBacktest(c, opts) {
+    opts = opts || {};
+    var n = c.length, k = opts.k || 3, maxBars = opts.maxBars || 126, atr = atrSeries(c, 14), piv = zigzag(c, k, atr), seen = {}, rows = {}, setups = 0, t, q;
+    BT_RATIOS.forEach(function (r) { rows[r] = { r: r, hit: 0, stop: 0, timeout: 0, sumR: 0 }; });
+    for (t = 60; t < n - 1; t++) {
+      if (!atr[t]) continue;
+      var st = fibAt(c, piv, t, atr[t], opts); if (!st) continue;
+      var key = st.C.i + "-" + st.B.i; if (seen[key]) continue;
+      if (st.C.conf !== t) continue;                                  // enter on the bar where C is confirmed
+      seen[key] = true;
+      var entry = c[t].close, stop = st.C.p - 0.5 * atr[t], risk = entry - stop; if (risk <= 0) continue;
+      var end = Math.min(n - 1, t + maxBars), stopBar = -1, j;
+      for (j = t + 1; j <= end; j++) if (c[j].low <= stop) { stopBar = j; break; }
+      var lim = stopBar < 0 ? end : stopBar, hiRun = 0, firstHit = {};
+      for (j = t + 1; j <= lim; j++) { if (c[j].high > hiRun) hiRun = c[j].high;
+        BT_RATIOS.forEach(function (r) { if (firstHit[r] == null && hiRun >= st.C.p + r * st.leg && !(stopBar === j && c[j].low <= stop)) firstHit[r] = j; }); }
+      setups++;
+      BT_RATIOS.forEach(function (r) {
+        var T = st.C.p + r * st.leg, row = rows[r];
+        if (firstHit[r] != null) { row.hit++; row.sumR += (T - entry) / risk; }
+        else if (stopBar >= 0) { row.stop++; row.sumR += -1; }
+        else { row.timeout++; row.sumR += (c[end].close - entry) / risk; }
+      });
+    }
+    return { setups: setups, rows: BT_RATIOS.map(function (r) { return rows[r]; }) };
+  }
+  /** pool several fibBacktest results and compare each Fibonacci ratio with its non-Fibonacci neighbours */
+  function fibSummarize(results) {
+    var setups = 0, agg = {};
+    BT_RATIOS.forEach(function (r) { agg[r] = { r: r, hit: 0, stop: 0, timeout: 0, sumR: 0 }; });
+    results.forEach(function (res) { if (!res) return; setups += res.setups; res.rows.forEach(function (x) { var a = agg[x.r]; a.hit += x.hit; a.stop += x.stop; a.timeout += x.timeout; a.sumR += x.sumR; }); });
+    var rows = BT_RATIOS.map(function (r) {
+      var a = agg[r], nn = a.hit + a.stop + a.timeout;
+      return { ratio: r, fib: r === 1.272 || r === 1.618 || r === 2.0 || r === 2.618, n: nn, hitPct: nn ? r2(a.hit / nn * 100) : null, stopPct: nn ? r2(a.stop / nn * 100) : null, avgR: nn ? r2(a.sumR / nn) : null };
+    });
+    rows.forEach(function (row, i) {
+      if (!row.fib || row.hitPct == null) return;
+      var lo = null, hi = null, x;
+      for (x = i - 1; x >= 0; x--) if (!rows[x].fib && rows[x].hitPct != null) { lo = rows[x]; break; }
+      for (x = i + 1; x < rows.length; x++) if (!rows[x].fib && rows[x].hitPct != null) { hi = rows[x]; break; }
+      if (lo && hi) { var w = (row.ratio - lo.ratio) / (hi.ratio - lo.ratio); row.expectedPct = r2(lo.hitPct + (hi.hitPct - lo.hitPct) * w); row.excessPct = r2(row.hitPct - row.expectedPct); }
+    });
+    return { setups: setups, rows: rows };
+  }
+
   var api = {
+    fibSetup: fibSetup, fibBacktest: fibBacktest, fibSummarize: fibSummarize, zigzag: zigzag,
+    volatility: volatility, monteCarlo: monteCarlo,
     analystAnalysis: analystAnalysis, deriveQuarter: deriveQuarter, ratingBucket: ratingBucket,
     CONFIG: CONFIG, emaSeries: emaSeries, rsi: rsi, roc: roc, macd: macd, adx: adx,
     bollinger: bollinger, supertrend: supertrend, atrSeries: atrSeries, adLine: adLine, obvSeries: obvSeries,

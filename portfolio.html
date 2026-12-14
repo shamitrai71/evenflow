@@ -28,10 +28,14 @@
     .pf-bar i { display:block; height:100%; background:var(--gold); }
     .pf-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
     .muted { color:var(--txt-dim); font-size:12px; }
+    .mc-grid { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:18px; align-items:start; }
+    .mc-t { width:100%; border-collapse:collapse; font-size:13px; } .mc-t td { padding:7px 6px; border-bottom:1px solid var(--line); text-align:right; font-family:var(--font-mono); }
+    @media (max-width:800px) { .mc-grid { grid-template-columns:1fr; } }
     @media (max-width:700px) { #pf-table .hide-m { display:none; } #pf-table td, #pf-table th { padding:8px 6px; } }
   </style>
   <script src="auth.js"></script>
   <script src="engine.js"></script>
+  <script src="fib-ui.js"></script>
   <script src="research-store.js"></script>
   <script src="kite-client.js"></script>
   <script src="market-data.js"></script>
@@ -75,13 +79,32 @@
           <thead><tr>
             <th data-k="symbol">Stock</th><th data-k="qty" class="hide-m">Qty</th><th data-k="avg" class="hide-m">Avg</th><th data-k="last" class="hide-m">LTP</th>
             <th data-k="value" class="hide-m">Value</th><th data-k="pnl">P&amp;L</th><th data-k="pnlPct" class="hide-m">P&amp;L %</th><th data-k="day" class="hide-m">Day</th>
-            <th data-k="weight">Weight</th><th data-k="overall">Rating</th><th data-k="tech" class="hide-m">Tech</th><th data-k="fund" class="hide-m">Fund</th><th data-k="newsNeg">News (7d)</th>
+            <th data-k="weight">Weight</th><th data-k="overall">Rating</th><th data-k="tech" class="hide-m">Tech</th><th data-k="fund" class="hide-m">Fund</th><th data-k="vol" class="hide-m">Vol p.a.</th><th data-k="fibRR" class="hide-m">Next Fib target</th><th data-k="newsNeg">News (7d)</th>
           </tr></thead>
           <tbody id="pf-body"></tbody>
         </table>
       </div>
     </div>
   </div>
+
+    <div class="card" id="mc-card" style="margin-top:14px">
+      <h3 style="margin-bottom:4px">Risk outlook (Monte Carlo)</h3>
+      <p class="muted" style="line-height:1.6;margin-bottom:10px">Simulates thousands of possible futures for your current holdings by replaying blocks of real daily returns from the last 5 years, the same days for every stock so they move together as they did. It shows the range of outcomes, not a forecast.</p>
+      <div class="pf-actions">
+        <button class="btn btn-primary" id="mc-run" onclick="runMC()">Run simulation</button>
+        <label class="muted">Horizon <select id="mc-h" class="field-input" style="width:auto;display:inline-block" onchange="drawMC()"><option value="252">1 year</option><option value="756" selected>3 years</option></select></label>
+        <label class="muted">Returns <select id="mc-d" class="field-input" style="width:auto;display:inline-block" onchange="runMC(true)"><option value="zero" selected>Conservative: no drift</option><option value="history">As the last 5 years went</option></select></label>
+        <span id="mc-status" class="muted"></span>
+      </div>
+      <div id="mc-out"></div>
+    </div>
+
+    <div class="card" id="fib-card" style="margin-top:14px">
+      <h3 style="margin-bottom:4px">Do Fibonacci extension levels work on your stocks?</h3>
+      <p class="muted" style="line-height:1.6;margin-bottom:10px">Finds every past rising-swing-and-pullback setup in 5 years of your holdings' history and checks how often price reached each level before hitting the stop, compared with the ordinary levels in between. It is the honest test of whether these levels deserve any trust.</p>
+      <div class="pf-actions"><button class="btn btn-primary" id="fib-run" onclick="runFibPool()">Run the test</button><span id="fib-status" class="muted"></span></div>
+      <div id="fib-out"></div>
+    </div>
   <p class="disc" style="margin-top:14px">Holdings come from Zerodha Kite Connect and show what Zerodha reports (delivery holdings, including T+1 and pledged quantities). Ratings use the same engine as the Dashboard; fundamentals and call analysis count only if you have added them on the Research page, otherwise the rating rests on technicals alone. Flags are prompts to review, not advice. Stocks listed only on BSE are rated using Yahoo data and may be missing.</p>
 </div>
 
@@ -112,7 +135,7 @@
       var inv = h.qty * h.avg, val = h.qty * h.last, r = RATED[yfSym(h)] || null, sig = r && r.signal;
       return { h: h, symbol: h.symbol, qty: h.qty, avg: h.avg, last: h.last, value: val, invested: inv,
         pnl: val - inv, pnlPct: inv ? (val - inv) / inv * 100 : 0, day: h.qty * (h.last - h.close), dayPct: h.dayPct,
-        weight: total ? val / total * 100 : 0, sig: sig, news: NEWS[yfSym(h)] || null,
+        weight: total ? val / total * 100 : 0, sig: sig, fibRR: sig && sig.extras && sig.extras.fib && sig.extras.fib.nextTarget ? sig.extras.fib.nextTarget.rr : null, vol: sig && sig.extras && sig.extras.volatility ? sig.extras.volatility.annual_pct : null, news: NEWS[yfSym(h)] || null,
         newsNeg: NEWS[yfSym(h)] ? NEWS[yfSym(h)].neg : null, overall: sig ? sig.overall : null, rating: sig ? sig.rating : null, tech: sig ? sig.tech_score : null, fund: sig ? sig.fund_score : null };
     });
   }
@@ -149,10 +172,21 @@
         "<td>" + r.weight.toFixed(1) + "%<span class='pf-bar'><i style='width:" + Math.min(100, r.weight * 2.5) + "%'></i></span></td>" +
         "<td>" + (r.rating ? "<span class='pf-rate " + cls + "' title='Overall " + r.overall + "/100'>" + r.rating + " " + r.overall + "</span>" : "<span class='muted'>" + (RATED[yfSym(r.h)] === false ? "n/a" : "…") + "</span>") + "</td>" +
         "<td class='hide-m'>" + (r.tech == null ? "—" : r.tech) + "</td><td class='hide-m'>" + (r.fund == null ? "—" : r.fund) + "</td>" +
-        "<td>" + newsCell(r) + "</td></tr>";
+        "<td class='hide-m'>" + volCell(r) + "</td><td class='hide-m'>" + fibCell(r) + "</td><td>" + newsCell(r) + "</td></tr>";
     }).join("");
     renderFlags(rows());
     $("pf-status").textContent = FETCHED ? "Holdings as of " + new Date(FETCHED).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  }
+  function fibCell(r) {
+    var f = r.sig && r.sig.extras && r.sig.extras.fib;
+    if (!f) return "<span class='muted'>—</span>"; if (!f.active) return "<span class='muted' title='No clean rising-swing and pullback setup'>no setup</span>";
+    if (f.allReached) return "<span class='pos' title='Price has passed every extension level'>all reached</span>";
+    var n = f.nextTarget; return "<span title='Next level " + n.price + ", stop reference " + f.stop + "'>" + n.ratio + " &rarr; &#8377;" + n.price.toLocaleString("en-IN") + " <small class='muted'>" + (n.rr == null ? "" : n.rr + ":1") + "</small></span>";
+  }
+  function volCell(r) {
+    var v = r.sig && r.sig.extras && r.sig.extras.volatility; if (!v) return "<span class='muted'>—</span>";
+    var c = v.regime === "HIGH" ? "neg" : v.regime === "ELEVATED" ? "" : "muted";
+    return "<span class='" + c + "' title='Current volatility (EWMA) is at the " + v.percentile + "th percentile of the last year, " + v.regime.toLowerCase() + "'>" + v.annual_pct + "%" + (v.regime === "HIGH" || v.regime === "ELEVATED" ? " &#9650;" : "") + "</span>";
   }
   function newsCell(r) {
     var n = r.news; if (!n) return "<span class='muted'>—</span>";
@@ -171,7 +205,9 @@
     R.forEach(function (r) {
       if (r.rating === "SELL" && r.weight >= 3) out.push(["red", "<b>" + esc(r.symbol) + "</b> is rated SELL (" + r.overall + "/100) and is " + r.weight.toFixed(1) + "% of your portfolio. Check the Research page for the reasons."]);
       if (r.news && r.news.neg && r.weight >= 3) out.push(["red", "<b>" + esc(r.symbol) + "</b> (" + r.weight.toFixed(1) + "% of your portfolio) has " + r.news.neg + " key event" + (r.news.neg > 1 ? "s" : "") + " tagged negative in the last 7 days: " + esc(r.news.negItems[0].title.slice(0, 110)) + ". <a href='news.html'>Open News</a>"]);
-            if (r.weight >= 20) out.push(["", "<b>" + esc(r.symbol) + "</b> is " + r.weight.toFixed(1) + "% of your portfolio, a concentrated position."]);
+            var vv = r.sig && r.sig.extras && r.sig.extras.volatility;
+      if (vv && vv.regime === "HIGH" && r.weight >= 5) out.push(["", "<b>" + esc(r.symbol) + "</b> (" + r.weight.toFixed(1) + "% of your portfolio) is unusually volatile right now (" + vv.annual_pct + "% a year, higher than " + vv.percentile + "% of the last year). Expect swings of about ±" + vv.move_5d_pct + "% over a week."]);
+      if (r.weight >= 20) out.push(["", "<b>" + esc(r.symbol) + "</b> is " + r.weight.toFixed(1) + "% of your portfolio, a concentrated position."]);
       if (r.pnlPct <= -25 && r.rating && r.rating !== "BUY") out.push(["", "<b>" + esc(r.symbol) + "</b> is down " + Math.abs(r.pnlPct).toFixed(0) + "% from your average and rated " + r.rating + "."]);
       if (r.sig && r.sig.mgmt && r.sig.mgmt.score != null && r.sig.mgmt.score < 40) out.push(["", "<b>" + esc(r.symbol) + "</b> has a low management score (" + r.sig.mgmt.score + "/100) from its latest call analysis."]);
     });
@@ -211,6 +247,86 @@
     if (run !== newsRun) return;
     top.forEach(function (h) { NEWS[yfSym(h)] = EFNews.sentimentSummary(yfSym(h), 7); });
     render();
+  }
+
+
+  /* ── Fibonacci backtest pooled over holdings ── */
+  async function runFibPool() {
+    if (!H.length) return; $("fib-run").disabled = true; $("fib-out").innerHTML = "";
+    try {
+      if (!HIST) HIST = await loadHistories();
+      $("fib-status").textContent = "Testing…"; await new Promise(function (r) { setTimeout(r, 30); });
+      var ok = HIST.filter(function (x) { return x.candles && x.candles.length > 300; }), res = ok.map(function (x) { return EF.fibBacktest(x.candles); });
+      $("fib-out").innerHTML = EFFib.renderBacktest(EF.fibSummarize(res), "across " + ok.length + " of your holdings");
+      $("fib-status").textContent = "";
+    } catch (e) { $("fib-status").innerHTML = "<span style='color:var(--red)'>" + esc(e.message) + "</span>"; }
+    $("fib-run").disabled = false;
+  }
+
+  /* ── Monte Carlo ── */
+  var MC = {};   // keyed by horizon -> result for the current drift setting
+  var HIST = null;
+  async function loadHistories() {
+    var R = rows().sort(function (a, b) { return b.weight - a.weight; }).slice(0, 30), out = [], done = 0;
+    var next = 0;
+    async function worker() {
+      while (next < R.length) {
+        var r = R[next++];
+        try { var h = await EFData.fetchHistory(yfSym(r.h), "5y"); out.push({ symbol: r.symbol, weight: r.value, dates: h.dates, closes: h.closes, candles: h.candles }); }
+        catch (e) { out.push({ symbol: r.symbol, weight: r.value, dates: [], closes: [] }); }
+        done++; $("mc-status").textContent = "Fetching price history " + done + " of " + R.length + "…";
+      }
+    }
+    await Promise.all([worker(), worker(), worker()]);
+    return out;
+  }
+  async function runMC(rerun) {
+    if (!H.length) return;
+    $("mc-run").disabled = true; $("mc-out").innerHTML = "";
+    try {
+      if (!HIST || !rerun) HIST = await loadHistories();
+      $("mc-status").textContent = "Simulating…";
+      await new Promise(function (r) { setTimeout(r, 30); });
+      var drift = $("mc-d").value; MC = {};
+      [252, 756].forEach(function (hd) { MC[hd] = EF.monteCarlo(HIST, { horizonDays: hd, paths: 2000, block: 10, drift: drift, seed: 7 }); });
+      $("mc-status").textContent = ""; drawMC();
+    } catch (e) { $("mc-status").innerHTML = "<span style='color:var(--red)'>" + esc(e.message) + "</span>"; }
+    $("mc-run").disabled = false;
+  }
+  function pctTxt(v) { var d = v - 100; return (d >= 0 ? "+" : "") + d.toFixed(0) + "%"; }
+  function drawMC() {
+    var m = MC[+$("mc-h").value]; if (!m) return;
+    if (m.error) { $("mc-out").innerHTML = "<div class='pf-flag red'>" + esc(m.error) + "</div>"; return; }
+    var t = m.terminal, yrs = m.horizonDays / 252, W = 640, Ht = 220, pl = 44, pr = 12, pt = 10, pb = 26;
+    var pts = [{ day: 0, p5: 100, p25: 100, p50: 100, p75: 100, p95: 100 }].concat(m.bands);
+    var lo = Math.min.apply(null, pts.map(function (b) { return b.p5; })), hi = Math.max.apply(null, pts.map(function (b) { return b.p95; }));
+    lo = Math.min(lo, 100) * 0.95; hi = Math.max(hi, 100) * 1.05;
+    function X(d) { return pl + d / m.horizonDays * (W - pl - pr); } function Y(v) { return pt + (hi - v) / (hi - lo) * (Ht - pt - pb); }
+    function area(a, b) { return "M" + pts.map(function (q) { return X(q.day) + "," + Y(q[a]); }).join("L") + "L" + pts.slice().reverse().map(function (q) { return X(q.day) + "," + Y(q[b]); }).join("L") + "Z"; }
+    var g = "";
+    for (var i = 0; i <= 4; i++) { var v = lo + (hi - lo) * i / 4; g += "<line x1='" + pl + "' x2='" + (W - pr) + "' y1='" + Y(v) + "' y2='" + Y(v) + "' stroke='var(--line)'/><text x='" + (pl - 6) + "' y='" + (Y(v) + 4) + "' text-anchor='end' font-size='10' fill='var(--txt-dim)'>" + Math.round(v) + "</text>"; }
+    for (var yv = 0; yv <= yrs; yv++) g += "<text x='" + X(yv * 252) + "' y='" + (Ht - 8) + "' text-anchor='middle' font-size='10' fill='var(--txt-dim)'>" + (yv ? yv + "y" : "now") + "</text>";
+    g += "<line x1='" + pl + "' x2='" + (W - pr) + "' y1='" + Y(100) + "' y2='" + Y(100) + "' stroke='var(--txt-dim)' stroke-dasharray='4 3'/>";
+    g += "<path d='" + area("p95", "p5") + "' fill='#0b5f8a' opacity='.12'/><path d='" + area("p75", "p25") + "' fill='#0b5f8a' opacity='.25'/>";
+    g += "<polyline fill='none' stroke='#033957' stroke-width='2.2' points='" + pts.map(function (q) { return X(q.day) + "," + Y(q.p50); }).join(" ") + "'/>";
+    var tag = function (label, v, c) { return "<text x='" + (W - pr - 4) + "' y='" + (Y(v) - 4) + "' text-anchor='end' font-size='10' fill='" + c + "'>" + label + " " + pctTxt(v) + "</text>"; };
+    g += tag("95th", t.p95, "#0b8f55") + tag("median", t.p50, "#033957") + tag("5th", t.p5, "#d12c44");
+    var svg = "<svg viewBox='0 0 " + W + " " + Ht + "' style='width:100%;max-width:" + W + "px;height:auto;display:block;margin:10px 0' role='img' aria-label='Range of simulated portfolio values'>" + g + "</svg>";
+    function row(k, v, tip) { return "<tr><td style='text-align:left;font-family:inherit'>" + k + "</td><td>" + v + "</td></tr>"; }
+    var tbl = "<table class='mc-t'><tbody>" +
+      row("Bad year or bad run (1 in 20 is worse)", "<span class='neg'>" + pctTxt(t.p5) + "</span>") +
+      row("Middle outcome (median)", "<b>" + pctTxt(t.p50) + "</b>") +
+      row("Good outcome (1 in 20 is better)", "<span class='pos'>" + pctTxt(t.p95) + "</span>") +
+      row("Chance of ending below today's value", m.probLossPct + "%") +
+      row("Chance of losing more than 20%", m.probLoss20Pct + "%") +
+      row("Chance of losing more than 40%", m.probLoss40Pct + "%") +
+      row("Typical worst fall along the way (median)", "<span class='neg'>" + m.drawdown.median + "%</span>") +
+      row("Worst-case fall along the way (1 in 20)", "<span class='neg'>" + m.drawdown.worst5pct + "%</span>") + "</tbody></table>";
+    var cov = m.coveragePct < 99.5 ? "<div class='pf-flag'>Covers " + m.coveragePct + "% of your portfolio by value. Left out for short history: " + esc(m.excluded.join(", ")) + ".</div>" : "";
+    var note = "<p class='muted' style='line-height:1.6'>" + m.paths.toLocaleString("en-IN") + " simulated paths over " + (m.horizonDays / 252) + " year" + (yrs > 1 ? "s" : "") + ", replaying 10-day blocks of real returns from " + m.historyStart + " to " + m.historyEnd + " (" + m.included.length + " holdings, buy-and-hold, no rebalancing, before tax and costs). " +
+      (m.drift === "zero" ? "Each stock's average return is set to zero, so the middle outcome sits near today's value and the shaded range shows the risk alone." : "<b style='color:var(--red)'>This uses the average return of the last 5 years, which may be much better than the future.</b>") +
+      " Only about 5 years of history feeds this, so crashes bigger than anything in that window will not appear. Treat the range as a guide to how much you could lose, not a promise.</p>";
+    $("mc-out").innerHTML = cov + "<div class='mc-grid'><div>" + svg + "</div><div>" + tbl + "</div></div>" + note;
   }
 
   /* ── Kite ── */
@@ -253,7 +369,7 @@
   function clearPortfolio() {
     if (!confirm("Remove your holdings from this browser? You can fetch them again from Zerodha.")) return;
     try { localStorage.removeItem(KEY); } catch (e) {}
-    H = []; FETCHED = null; RATED = {}; ratingRun++; render();
+    H = []; FETCHED = null; RATED = {}; HIST = null; MC = {}; $("mc-out").innerHTML = ""; $("fib-out").innerHTML = ""; ratingRun++; render();
     $("pf-main").style.display = "none"; $("connect-card").style.display = EFKite.token() ? "none" : "block";
     if (EFKite.token()) { $("connect-card").style.display = "block"; $("connect-card").querySelector("h3").textContent = "Holdings cleared"; }
   }

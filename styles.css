@@ -1550,3 +1550,10 @@ code { background: var(--ink4); padding: 1px 5px; border-radius: 4px; }
 .heat-legend .lg.flash-yes { background: #12b86a; animation: efFlash 1.3s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .heat-legend .lg.flash-yes { animation: none; } }
 .heat-legend small { margin-left: auto; }
+
+.fib-t { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fib-t th { text-align: right; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--txt-dim); padding: 7px 8px; border-bottom: 1px solid var(--line2); white-space: nowrap; }
+.fib-t td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--line); font-family: var(--font-mono); white-space: nowrap; }
+.fib-t th:first-child, .fib-t td:first-child { text-align: left; }
+.fib-t tr.fibrow td { background: rgba(11,95,138,.07); font-weight: 700; }
+.fibtag { display: inline-block; margin-left: 6px; font-size: 10px; font-weight: 700; color: #7a4c00; background: rgba(224,160,0,.2); border: 1px solid rgba(168,106,0,.45); border-radius: 8px; padding: 0 6px; vertical-align: middle; }

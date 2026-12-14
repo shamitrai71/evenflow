@@ -44,6 +44,7 @@
   </style>
   <script src="auth.js"></script>
   <script src="engine.js"></script>
+  <script src="fib-ui.js"></script>
   <script src="callprompt.js"></script>
   <script src="research-store.js"></script>
   <script src="kite-client.js"></script>
@@ -156,6 +157,14 @@
       </div>
     </div>
 
+    <!-- Fibonacci extensions (guide only, not scored) -->
+    <div class="card" style="margin-bottom:20px">
+      <div class="card-label">Fibonacci extension targets <span class="muted">· a target and risk guide · not part of the score</span></div>
+      <div id="fib-setup" style="margin-top:12px"></div>
+      <div style="margin-top:14px"><button class="btn" id="fib-bt-btn" onclick="runFibBacktest()">Test this on 5 years of history</button> <span id="fib-bt-status" class="muted"></span></div>
+      <div id="fib-bt" style="margin-top:12px"></div>
+    </div>
+
     <!-- Analyst targets (separate from the score) -->
     <div class="card" style="margin-bottom:20px">
       <div class="card-label">Analyst targets <span class="muted">· brokerage calls after results · not part of the score</span></div>
@@ -263,16 +272,32 @@
     ch.push("Supertrend " + x.supertrend.direction + (x.supertrend.level ? " @ " + x.supertrend.level : ""));
     if (x.atr) ch.push("ATR " + x.atr.value + " (" + x.atr.pct + "%)");
     ch.push("OBV " + x.obv_trend.toLowerCase());
+    if (x.volatility) { var vo = x.volatility;
+      ch.push("Volatility " + vo.annual_pct + "% p.a. (" + vo.regime.toLowerCase() + ", " + vo.percentile + "th pct of 1y)");
+      ch.push("Typical move ±" + vo.move_1d_pct + "% a day, ±" + vo.move_5d_pct + "% over 5 days"); }
     if (x.bollinger) {
       var bb = x.bollinger;
       ch.push("Bollinger %B " + bb.percentB + (bb.percentB > 1 ? " (above upper band)" : bb.percentB < 0 ? " (below lower band)" : bb.percentB > 0.8 ? " (near upper)" : bb.percentB < 0.2 ? " (near lower)" : ""));
       ch.push("Band width " + bb.bandwidthPct + "% · " + (bb.squeeze ? "SQUEEZE (tight vs last 6 months)" : bb.recentSqueeze ? "recent squeeze" : "tighter than " + (100 - bb.widthPercentile) + "% of last 6 months"));
     }
-    $("tech-extras").innerHTML = ch.map(function(c){ return "<span class='xchip'>" + esc(c) + "</span>"; }).join("");
+    $("fib-setup").innerHTML = EFFib.renderSetup(x.fib); $("fib-bt").innerHTML = ""; $("fib-bt-status").textContent = "";
+        $("tech-extras").innerHTML = ch.map(function(c){ return "<span class='xchip'>" + esc(c) + "</span>"; }).join("");
     $("fund-factors").innerHTML = sig.fund ? factorRows(sig.fund.factors) : "";
     renderTargets();
   }
 
+  async function runFibBacktest() {
+    var sym = SYM; if (!sym) return;
+    $("fib-bt-btn").disabled = true; $("fib-bt-status").textContent = "Fetching 5 years of prices…";
+    try {
+      var h = await EFData.fetchHistory(sym, "5y");
+      var sum = EF.fibSummarize([EF.fibBacktest(h.candles)]);
+      $("fib-bt").innerHTML = EFFib.renderBacktest(sum, "for " + esc(sym) + " since " + esc(h.dates[0])) +
+        "<p class='muted'>One stock gives few setups. The Portfolio page pools the test across all your holdings for a more reliable read.</p>";
+      $("fib-bt-status").textContent = "";
+    } catch (e) { $("fib-bt-status").innerHTML = "<span style='color:var(--red)'>" + esc(e.message) + "</span>"; }
+    $("fib-bt-btn").disabled = false;
+  }
   function factorRows(f) {
     return Object.keys(f).map(function(k){
       var p = f[k], pct = p.max ? p.pts / p.max * 100 : 0;

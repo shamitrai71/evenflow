@@ -93,3 +93,15 @@ Once key events have been tagged on the News page, the tags show up elsewhere:
 - **Dashboard:** a news badge turns red when any new announcement for that stock is tagged negative, and the "what's new" strip lists the affected stocks.
 - **Portfolio:** a "News (7d)" column counts negative and positive key events per holding (and how many are still untagged), and holdings of 3% or more with a negative key event get a "Worth a look" flag.
 - Tags are read from the browser cache only; nothing is summarised automatically, so no AI cost is incurred on these pages.
+
+## Volatility and Monte Carlo risk
+
+- **Volatility (engine.js `volatility`)**: RiskMetrics EWMA (λ = 0.94) on daily log returns, i.e. a GARCH(1,1) with ω = 0, α = 0.06, β = 0.94, not a fitted GARCH. Shows annualised volatility, its percentile over the last year (CALM / NORMAL / ELEVATED / HIGH) and typical 1-day and 5-day moves. It says how large moves are likely to be, not their direction, and it cannot see scheduled shocks such as results or the budget. Shown as chips on Research and a "Vol p.a." column plus a flag on Portfolio.
+- **Monte Carlo (engine.js `monteCarlo`)**: on the Portfolio page, "Run simulation" fetches 5 years of daily history per holding (Netlify `yahoo` function, `range=5y`) and runs a joint block bootstrap (10-day blocks, same days for every stock, 2,000 paths, buy-and-hold). Output: percentile range of outcomes for 1 or 3 years, chance of loss, and drawdown. Holdings with under about 3 years of history are left out and listed. The default "no drift" option removes each stock's historical average return so the range shows risk only; "as the last 5 years went" is optimistic and is labelled so.
+
+## Fibonacci extensions (guide only, not scored)
+
+- **Engine** (`engine.js`): a causal ATR-zigzag finds swing pivots (a swing counts only after price reverses 3 x ATR). A setup is a rising low A, high B and higher pullback low C (retracement 38.2%-78.6%, leg of at least 6 ATR), with price back above C. Targets are `C + ratio x (B - A)` for 1.272, 1.618, 2.0, 2.618; stop reference is C - 0.5 ATR. Long side only.
+- **Where it shows**: Research ("Fibonacci extension targets" card with levels, % from price and reward:risk); Dashboard (price lines on the chart for the selected stock, and a "&#9670; 1.272" tag beside the symbol when price is within 1% of a level); Portfolio ("Next Fib target" column).
+- **Backtest** (Research: this stock; Portfolio: pooled over holdings): walk-forward, uses only data available at each bar, enters when C is first confirmed, counts a level as reached if hit before the stop within 6 months (same-bar = stop first), and compares each Fibonacci ratio with the non-Fibonacci levels around it. On random-walk test data the Fibonacci levels showed no edge (within about 0.6 points), as they should.
+- It does not feed the Tech/Overall score.

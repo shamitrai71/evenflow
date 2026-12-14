@@ -23,9 +23,9 @@
       return ca - cb;
     });
   }
-  function yahooEp(sym, host) {
+  function yahooEp(sym, host, range) {
     return "https://" + host + ".finance.yahoo.com/v8/finance/chart/" + encodeURIComponent(sym) +
-           "?interval=1d&range=1y&includePrePost=false&events=div%2Csplit";
+           "?interval=1d&range=" + (range || "1y") + "&includePrePost=false&events=div%2Csplit";
   }
 
   async function getJson(url, timeoutMs) {
@@ -42,10 +42,10 @@
   function validChart(j) { return j && j.chart && j.chart.result && j.chart.result[0]; }
 
   var fnWorks = null;                                   // null = unknown, false = not deployed (e.g. file:// or no functions)
-  async function yahooJson(symbol) {
+  async function yahooJson(symbol, range) {
     if (fnWorks !== false) {
       try {
-        var j = await getJson("/.netlify/functions/yahoo?symbol=" + encodeURIComponent(symbol), 10000);
+        var j = await getJson("/.netlify/functions/yahoo?symbol=" + encodeURIComponent(symbol) + (range ? "&range=" + range : ""), 12000);
         if (validChart(j)) { fnWorks = true; return j; }
         throw new Error("Empty chart result");
       } catch (e) { if (fnWorks === null) fnWorks = false; if (fnWorks) throw e; }
@@ -55,7 +55,7 @@
       var hosts = ["query1", "query2"];
       for (var hi = 0; hi < hosts.length; hi++) {
         try {
-          var json = await getJson(proxies[pi].fn(yahooEp(symbol, hosts[hi])), 9000);
+          var json = await getJson(proxies[pi].fn(yahooEp(symbol, hosts[hi], range)), 9000);
           if (!validChart(json)) throw new Error("Empty chart result");
           health[proxies[pi].i].fails = 0; return json;
         } catch (e) {
@@ -120,8 +120,18 @@
     return res;
   }
 
+  /** Long price history for simulations (Yahoo only; cached 6 h in memory). Returns {dates, closes}. */
+  var hist = {};
+  async function fetchHistory(symbol, range) {
+    var key = symbol + "|" + range, h = hist[key];
+    if (h && Date.now() - h.ts < 6 * 3600e3) return h.v;
+    var raw = parseYahoo(await queued(function () { return yahooJson(symbol, range || "5y"); }));
+    var v = { dates: raw.candles.map(function (c) { return c.time; }), closes: raw.candles.map(function (c) { return c.close; }), candles: raw.candles };
+    hist[key] = { ts: Date.now(), v: v }; return v;
+  }
+
   root.EFData = {
-    fetchSymbol: fetchSymbol,
+    fetchSymbol: fetchSymbol, fetchHistory: fetchHistory,
     cached: function (s) { return cache[s] || null; },
     clearCache: function () { cache = {}; }
   };

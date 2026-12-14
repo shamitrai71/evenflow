@@ -728,6 +728,10 @@ function initNav(activePage) {
       if (s.trend==="UP") return "g"+(e==null?2:e>=8?3:e>=5?2:1);
       return "r"+(e==null?2:e<=2?3:e<=5?2:1);
     }
+    function fibTag(s) {
+      var f = s.extras && s.extras.fib; if (!f || !f.active || !f.near) return "";
+      return "<span class='fibtag' title='Price is within 1% of the "+f.near+" Fibonacci extension ("+f.levels.filter(function(l){return l.ratio===f.near;})[0].price+"). Often a pause point; a guide, not a signal.'>&#9670; "+f.near+"</span>";
+    }
     function miniScoreTxt(v, title) {
       if (v == null) return "<span style='color:var(--txt-muted)' title='" + title + "'>&mdash;</span>";
       return "<span style='font-family:var(--font-mono);font-weight:700'>"+v+"</span>";
@@ -742,7 +746,7 @@ function initNav(activePage) {
       var pct  = (s.change_pct>=0?"+":"")+s.change_pct+"%";
       var pctC = s.change_pct>0?"color:var(--green)":s.change_pct<0?"color:var(--red)":"";
       var w = s.weights ? "Weights: " + Object.keys(s.weights).map(function(k){return k+" "+s.weights[k]+"%";}).join(", ") : "";
-      return "<td class='sym-cell'><a href='research.html?symbol="+encodeURIComponent(s.symbol)+"' class='sym-link' title='Open research' onclick='event.stopPropagation()'>"+s.symbol+"</a><span class='nb' data-nb='"+s.symbol+"'>"+newsBadge(s.symbol)+"</span></td>"+
+      return "<td class='sym-cell'><a href='research.html?symbol="+encodeURIComponent(s.symbol)+"' class='sym-link' title='Open research' onclick='event.stopPropagation()'>"+s.symbol+"</a>"+fibTag(s)+"<span class='nb' data-nb='"+s.symbol+"'>"+newsBadge(s.symbol)+"</span></td>"+
         td(heatChg(s.change_pct), "<span style='font-weight:700'>&#8377;"+s.price.toLocaleString("en-IN")+"</span><small style='"+pctC+"'>"+pct+"</small>")+
         td(heatTrend(s), (s.trend==="UP"?"&#9650;":"&#9660;")+" "+s.trend)+
         td(heatMom(s.momentum), (s.momentum>0?"+":"")+s.momentum+"%")+
@@ -910,6 +914,12 @@ function initNav(activePage) {
       if (ar) ar.classList.add("active-row");
 
       candleSeries.setData(candles);
+      (window.__fibLines || []).forEach(function(l){ try { candleSeries.removePriceLine(l); } catch(e){} }); window.__fibLines = [];
+      var cs = EFData.cached(symbol), fb = cs && cs.signal && cs.signal.extras && cs.signal.extras.fib;
+      if (fb && fb.active) {
+        fb.levels.forEach(function(l){ window.__fibLines.push(candleSeries.createPriceLine({ price:l.price, color:l.reached?"rgba(11,143,85,.55)":"#0b5f8a", lineWidth:1, lineStyle:2, axisLabelVisible:true, title:"Fib "+l.ratio+(l.reached?" ✓":"") })); });
+        window.__fibLines.push(candleSeries.createPriceLine({ price:fb.stop, color:"#d12c44", lineWidth:1, lineStyle:2, axisLabelVisible:true, title:"Stop" }));
+      }
       chart.timeScale().fitContent();
 
       /* Chart title */
