@@ -5,6 +5,8 @@
  *  GET  ?action=login-url                      -> { url }
  *  GET  ?action=session&request_token=XXX      -> { access_token }   (valid until ~6 AM IST next day)
  *  POST ?action=holdings body {token}          -> { holdings:[{symbol,exchange,qty,avg,last,close,pnl,dayPct,isin}], fetchedAt }
+ *  POST ?action=index-quotes body {token, items:[{key,name}]}
+ *                                              -> { quotes:{key:{price,prevClose,pct,kiteName}}, unmatched:[key] }   (NSE indices incl. India VIX; one /quote call)
  *  POST ?action=data   body {token, symbols:["INFY.NS",...], days?:400}
  *                                              -> { data: {SYM:{candles,price,prevClose}}, errors:{SYM:msg} }
  *
@@ -14,22 +16,35 @@ const crypto = require("crypto");
 const json = (code, body) => ({ statusCode: code, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const KITE = "https://api.kite.trade";
 
-let _instruments = null, _instAt = 0;          // warm-lambda cache of NSE equity instrument tokens
+let _instruments = null, _indices = null, _instAt = 0;   // warm-lambda cache: NSE equity tokens + NSE index names
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function csvLine(l) {                       // quote-aware: instrument names can contain commas
+  const out = []; let cur = "", q = false;
+  for (const ch of l) { if (ch === '"') q = !q; else if (ch === "," && !q) { out.push(cur); cur = ""; } else cur += ch; }
+  out.push(cur); return out;
+}
+/** Same normalisation as the browser (index.html normIdx), so card names line up with Kite's index names. */
+function normIdx(n) {
+  return String(n || "").toUpperCase().replace(/&/g, "AND").replace(/SMLCAP/g, "SMALLCAP").replace(/MIDSML/g, "MIDSMALLCAP")
+    .replace(/LARGEMID(?!CAP)/g, "LARGEMIDCAP").replace(/[^A-Z0-9]/g, "");
+}
 
 async function loadInstruments(auth) {
   if (_instruments && Date.now() - _instAt < 6 * 3600e3) return _instruments;
   const r = await fetch(KITE + "/instruments/NSE", { headers: { "X-Kite-Version": "3", Authorization: auth } });
   if (!r.ok) throw new Error("Instruments HTTP " + r.status);
   const lines = (await r.text()).split("\n");
-  const head = lines[0].split(",");
-  const iTok = head.indexOf("instrument_token"), iSym = head.indexOf("tradingsymbol"), iType = head.indexOf("instrument_type");
-  const map = {};
+  const head = lines[0].trim().split(",");
+  const iTok = head.indexOf("instrument_token"), iSym = head.indexOf("tradingsymbol"), iType = head.indexOf("instrument_type"), iSeg = head.indexOf("segment");
+  const map = {}, idx = {};
   for (let i = 1; i < lines.length; i++) {
-    const c = lines[i].split(",");
-    if (c[iType] === "EQ") map[c[iSym]] = c[iTok];
+    if (!lines[i]) continue;
+    const c = csvLine(lines[i]);
+    if (iSeg >= 0 && c[iSeg] === "INDICES") idx[normIdx(c[iSym])] = c[iSym];
+    else if (c[iType] === "EQ") map[c[iSym]] = c[iTok];
   }
-  _instruments = map; _instAt = Date.now();
+  _instruments = map; _indices = idx; _instAt = Date.now();
   return map;
 }
 
@@ -76,6 +91,30 @@ exports.handler = async (event) => {
       return json(200, { holdings, fetchedAt: new Date().toISOString() });
     }
 
+    if (q.action === "index-quotes") {
+      if (event.httpMethod !== "POST") return json(405, { error: "POST only" });
+      const b = JSON.parse(event.body || "{}");
+      if (!b.token) return json(401, { error: "Kite access token missing - log in again" });
+      const auth = "token " + key + ":" + b.token, headers = { "X-Kite-Version": "3", Authorization: auth };
+      await loadInstruments(auth);
+      const items = (Array.isArray(b.items) ? b.items : []).filter((i) => i && i.key && i.name).slice(0, 200);
+      const resolved = {}, unmatched = [];
+      items.forEach((i) => { const ts = _indices[normIdx(i.name)]; if (ts) resolved[i.key] = ts; else unmatched.push(i.key); });
+      const keys = Object.keys(resolved), quotes = {};
+      if (keys.length) {
+        const qr = await fetch(KITE + "/quote?" + keys.map((k) => "i=" + encodeURIComponent("NSE:" + resolved[k])).join("&"), { headers });
+        const qd = await qr.json().catch(() => ({}));
+        if (qr.status === 403 || (qd && qd.error_type === "TokenException")) return json(401, { error: "Kite session expired - log in again" });
+        if (!qr.ok || qd.status !== "success") return json(502, { error: qd.message || "Quote HTTP " + qr.status });
+        keys.forEach((k) => {
+          const x = qd.data && qd.data["NSE:" + resolved[k]], prev = x && x.ohlc ? Number(x.ohlc.close) : NaN, last = x ? Number(x.last_price) : NaN;
+          if (x && isFinite(last) && isFinite(prev) && prev > 0 && last > 0) quotes[k] = { price: last, prevClose: prev, pct: (last / prev - 1) * 100, kiteName: resolved[k] };
+          else unmatched.push(k);
+        });
+      }
+      return json(200, { quotes, unmatched });
+    }
+
     if (q.action === "data") {
       if (event.httpMethod !== "POST") return json(405, { error: "POST only" });
       const b = JSON.parse(event.body || "{}");
@@ -120,3 +159,5 @@ exports.handler = async (event) => {
     return json(500, { error: e.message || String(e) });
   }
 };
+
+exports._test = { csvLine, normIdx };

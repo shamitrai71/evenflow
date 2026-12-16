@@ -38,8 +38,11 @@ exports.handler = async (event) => {
     }
     if (q.type === "index") {
       if (!/^ind_[a-z0-9]{3,40}$/.test(q.file || "")) return json(400, { error: "bad index file" });
-      const r = await fetch("https://nsearchives.nseindia.com/content/indices/" + q.file + ".csv", { headers: HEAD });
-      if (!r.ok) return json(502, { error: "NSE returned " + r.status });
+      // NSE is not consistent about underscores in these file names (ind_niftymedialist vs ind_niftychemicals_list), so try the variants
+      const f = q.file, variants = [...new Set([f, f.replace(/_?list$/, "list"), f.replace(/_?list$/, "_list"), f.replace(/^ind_nifty_?/, "ind_nifty_"), f.replace(/^ind_nifty_?/, "ind_nifty_").replace(/_?list$/, "list")])];
+      let r = null;
+      for (const v of variants) { r = await fetch("https://nsearchives.nseindia.com/content/indices/" + v + ".csv", { headers: HEAD }); if (r.ok) break; }
+      if (!r.ok) return json(502, { error: "NSE returned " + r.status + " (file name not found)" });
       const rows = csvRows(await r.text()), h = rows[0].map((x) => x.toUpperCase()), iS = h.indexOf("SYMBOL");
       if (iS < 0) return json(502, { error: "Unexpected NSE file format" });
       const stocks = rows.slice(1).map((c) => c[iS]).filter(clean).map((s) => s + ".NS");

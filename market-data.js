@@ -32,7 +32,11 @@
     var ctrl = new AbortController(), tid = setTimeout(function () { ctrl.abort(); }, timeoutMs || 9000);
     try {
       var res = await fetch(url, { signal: ctrl.signal });
-      if (!res.ok) throw new Error("HTTP " + res.status);
+      if (!res.ok) {
+        var err = new Error("HTTP " + res.status); err.status = res.status;
+        try { err.json = JSON.parse(await res.text()); } catch (e2) {}   // a JSON error body means the server itself answered
+        throw err;
+      }
       var text = await res.text(), json;
       try { json = JSON.parse(text); } catch (e) { throw new Error("Invalid JSON"); }
       if (json && typeof json.contents === "string") { try { json = JSON.parse(json.contents); } catch (e) { throw new Error("Wrapped JSON invalid"); } }
@@ -48,7 +52,11 @@
         var j = await getJson("/.netlify/functions/yahoo?symbol=" + encodeURIComponent(symbol) + (range ? "&range=" + range : ""), 12000);
         if (validChart(j)) { fnWorks = true; return j; }
         throw new Error("Empty chart result");
-      } catch (e) { if (fnWorks === null) fnWorks = false; if (fnWorks) throw e; }
+      } catch (e) {
+        // The function answered with a JSON error (e.g. Yahoo says "symbol not found"): it IS deployed, so do not fall back to slow public proxies
+        if (e.status && e.json) { fnWorks = true; throw e; }
+        if (fnWorks === null) fnWorks = false; if (fnWorks) throw e;
+      }
     }
     var proxies = sortedProxies(), lastErr = null;
     for (var pi = 0; pi < proxies.length; pi++) {
@@ -81,7 +89,9 @@
     }
     var lastC = candles.length ? candles[candles.length - 1].close : 0;
     return { candles: candles, price: meta.regularMarketPrice || lastC,
-             prevClose: meta.chartPreviousClose || meta.previousClose || (candles[candles.length - 2] || {}).close || lastC };
+             // Previous session's close = the candle before the latest one. Yahoo's chartPreviousClose is the close BEFORE THE START of the
+             // requested range (about a year ago for range=1y), so it must not be used for the day's change.
+             prevClose: (candles[candles.length - 2] || {}).close || meta.previousClose || lastC };
   }
 
   /* ── concurrency limiter for Yahoo path ── */
@@ -120,6 +130,13 @@
     return res;
   }
 
+  /** Light quote for an index or any symbol: {price, prevClose, pct}. 5-day range keeps it cheap. */
+  async function fetchQuote(symbol) {
+    var raw = parseYahoo(await queued(function () { return yahooJson(symbol, "5d"); }));
+    if (!raw.candles.length || !raw.prevClose) throw new Error("no quote");
+    return { price: raw.price, prevClose: raw.prevClose, pct: (raw.price - raw.prevClose) / raw.prevClose * 100 };
+  }
+
   /** Long price history for simulations (Yahoo only; cached 6 h in memory). Returns {dates, closes}. */
   var hist = {};
   async function fetchHistory(symbol, range) {
@@ -131,7 +148,7 @@
   }
 
   root.EFData = {
-    fetchSymbol: fetchSymbol, fetchHistory: fetchHistory,
+    fetchSymbol: fetchSymbol, fetchHistory: fetchHistory, fetchQuote: fetchQuote,
     cached: function (s) { return cache[s] || null; },
     clearCache: function () { cache = {}; }
   };

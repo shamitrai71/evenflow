@@ -105,3 +105,24 @@ Once key events have been tagged on the News page, the tags show up elsewhere:
 - **Where it shows**: Research ("Fibonacci extension targets" card with levels, % from price and reward:risk); Dashboard (price lines on the chart for the selected stock, and a "&#9670; 1.272" tag beside the symbol when price is within 1% of a level); Portfolio ("Next Fib target" column).
 - **Backtest** (Research: this stock; Portfolio: pooled over holdings): walk-forward, uses only data available at each bar, enters when C is first confirmed, counts a level as reached if hit before the stop within 6 months (same-bar = stop first), and compares each Fibonacci ratio with the non-Fibonacci levels around it. On random-walk test data the Fibonacci levels showed no edge (within about 0.6 points), as they should.
 - It does not feed the Tech/Overall score.
+
+## Live index boxes
+
+The index boxes in the Watchlist Manager (Nifty Indices tab) show each index's day change, tinted green or red (stronger tint for bigger moves) and flash three times, in green or red, when the quote first loads and whenever the number changes. They refresh every minute while the NSE is open (Mon-Fri 9:15-15:30 IST) and the tab is visible. Quotes come from Yahoo index tickers (`INDEX_QUOTE` in `index.html`); an index with no mapped or working ticker simply stays uncoloured. The flashing stops for people who have reduced motion switched on.
+
+Also fixed: the day's change for stocks is now calculated against the previous session's close (the candle before the latest). Yahoo's `chartPreviousClose` is the close before the start of the requested range, which for a 1-year chart is about a year ago.
+
+## More indices and world markets
+
+- The Nifty Indices tab now also has PSU Bank, Private Bank, Media, Oil & Gas, Commodities, CPSE, PSE, MNC, Services Sector, India Consumption, Capital Markets, Chemicals, India Defence, India Digital, India Manufacturing, India Tourism, Mobility, Housing, Midsmallcap 400 and Largemidcap 250 (Microcap 250 and Total Market were already there). Their stocks load live from NSE's index archive files (`nse-lists`, which now tries both spellings of each file name); there is no built-in fallback list, so if NSE has renamed a file or blocks the request you get a "needs the live NSE list" message.
+- Day-change quotes for all index boxes come first from `netlify/functions/index-quotes.js` (NSE `allIndices`, one call for every index, unofficial and sometimes blocked from cloud IPs), then from Yahoo tickers (`INDEX_QUOTE` in `index.html`) for any index NSE did not supply.
+- A "World markets" block (S&P 500, Dow, Nasdaq, Russell 2000, TSX, Bovespa, FTSE, DAX, CAC, Euro Stoxx 50, Nikkei, Hang Seng, Shanghai, KOSPI, Taiwan, ASX 200, Straits Times, India VIX, CBOE VIX, USD/INR, Brent, Gold) uses Yahoo tickers (`WORLD`). India VIX, CBOE VIX and USD/INR are tinted red when they rise. Quotes load when you open the Watchlist Manager, not at page load.
+- Fixed: a symbol Yahoo could not find (JSON error from the `yahoo` function) no longer makes the app think the function is missing and drop to slow public CORS proxies.
+
+## Index quotes from Zerodha Kite
+
+When Kite is connected (the same daily login as the rest), the index boxes and India VIX get their quotes from Kite first: `kite.js` action `index-quotes` reads the NSE index names from Kite's instrument list (rows with segment `INDICES`), matches your cards to them (case, spaces and "SMLCAP"/"SMALLCAP"-style spelling differences are ignored), and fetches all of them in one `/quote` call. The day's change is last price against `ohlc.close` (previous close). Indices Kite cannot match or price fall back to NSE's feed, then Yahoo tickers. If the Kite session has expired the app drops the token and continues with NSE and Yahoo. World indices, gold, Brent and USD/INR still come from Yahoo (Kite offers Indian exchanges only).
+
+Also: the instrument-list parser is now quote-aware, so a company name containing a comma can no longer shift the columns.
+
+Like the rest of the Kite code, this was written against the Kite Connect v3 documentation and tested with mocked responses, not a live account.

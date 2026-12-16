@@ -1557,3 +1557,24 @@ code { background: var(--ink4); padding: 1px 5px; border-radius: 4px; }
 .fib-t th:first-child, .fib-t td:first-child { text-align: left; }
 .fib-t tr.fibrow td { background: rgba(11,95,138,.07); font-weight: 700; }
 .fibtag { display: inline-block; margin-left: 6px; font-size: 10px; font-weight: 700; color: #7a4c00; background: rgba(224,160,0,.2); border: 1px solid rgba(168,106,0,.45); border-radius: 8px; padding: 0 6px; vertical-align: middle; }
+
+/* ═══ Index boxes: green / red by day change, flash when the number moves ═══ */
+.index-card .idx-chg { font-family: var(--font-mono); font-size: 12px; font-weight: 700; margin: 2px 0 0; min-height: 16px; }
+.index-card .idx-chg span { font-weight: 500; opacity: .7; margin-left: 4px; }
+.index-card.up1 { background: rgba(11,143,85,.09); border-color: rgba(11,143,85,.35); } .index-card.up2 { background: rgba(11,143,85,.18); border-color: rgba(11,143,85,.55); } .index-card.up3 { background: rgba(11,143,85,.32); border-color: #0b8f55; }
+.index-card.down1 { background: rgba(209,44,68,.08); border-color: rgba(209,44,68,.35); } .index-card.down2 { background: rgba(209,44,68,.17); border-color: rgba(209,44,68,.55); } .index-card.down3 { background: rgba(209,44,68,.30); border-color: #d12c44; }
+.index-card[class*="up"] .idx-chg { color: #0a6b3f; } .index-card[class*="down"] .idx-chg { color: #b3223a; }
+.index-card.selected { box-shadow: 0 0 0 2px #033957; }
+.index-card.flash-up   { animation: idxFlashUp 0.9s ease-in-out 3; }
+.index-card.flash-down { animation: idxFlashDown 0.9s ease-in-out 3; }
+@keyframes idxFlashUp   { 0%,100% { box-shadow: 0 0 0 0 rgba(18,184,106,0); } 50% { background-color: #8fe0b8; box-shadow: 0 0 16px 2px rgba(18,184,106,.75); } }
+@keyframes idxFlashDown { 0%,100% { box-shadow: 0 0 0 0 rgba(209,44,68,0); }  50% { background-color: #f4a3af; box-shadow: 0 0 16px 2px rgba(209,44,68,.7); } }
+@media (prefers-reduced-motion: reduce) { .index-card.flash-up, .index-card.flash-down { animation: none; } }
+
+/* World markets */
+#world-section { margin-top: 18px; }
+.world-title { font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--txt-dim); margin-bottom: 6px; }
+.world-group { font-size: 11px; color: var(--txt-dim); margin: 10px 0 6px; font-weight: 600; }
+.world-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); margin-bottom: 4px; }
+.index-card.world { cursor: default; padding: 10px 12px; }
+.index-card.world:hover { transform: none; }

@@ -71,6 +71,15 @@
     return d;
   }
 
-  root.EFKite = { holdings: holdings, token: token, enabled: enabled, setEnabled: setEnabled, connect: connect, completeLogin: completeLogin,
+  /** items: [{key, name}] -> {quotes:{key:{price,prevClose,pct}}, unmatched:[key]} for NSE indices (one Kite /quote call) */
+  async function indexQuotes(items) {
+    var r = await fetch(FN + "?action=index-quotes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: token(), items: items }) });
+    var d = await r.json().catch(function () { return {}; });
+    if (r.status === 401) { disconnect(); var e = new Error("Kite session expired"); e.kiteAuth = true; throw e; }
+    if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+    return d;
+  }
+
+  root.EFKite = { indexQuotes: indexQuotes, holdings: holdings, token: token, enabled: enabled, setEnabled: setEnabled, connect: connect, completeLogin: completeLogin,
                   disconnect: disconnect, fetchOne: fetchOne };
 })(window);
